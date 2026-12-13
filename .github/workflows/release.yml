@@ -1,9 +1,13 @@
 name: Release
 
-# Push a tag like v0.1.0-alpha.5 (matching `version:` in pubspec.yaml, without +N) to:
+# Push a tag like v0.1.0-alpha.5 to release that version:
 #   1. build a signed APK + AAB and a Windows ZIP,
 #   2. publish a GitHub Release with the APK and ZIP attached,
 #   3. upload the AAB to Google Play.
+#
+# Versions come from CI, not pubspec.yaml (which only matters for local builds):
+#   versionName = the tag without its leading "v" (manual runs: 0.0.0-dev.<run number>)
+#   versionCode = run_number * 10 + run_attempt, which always increases, as Play requires.
 #
 # Required repository secrets:
 #   ANDROID_KEYSTORE_BASE64   base64 of the upload keystore (.jks)
@@ -23,7 +27,7 @@ on:
   workflow_dispatch:
     inputs:
       upload_to_play:
-        description: Upload the AAB to Google Play (fails if this versionCode was already uploaded)
+        description: Upload the AAB to Google Play
         type: boolean
         default: true
 
@@ -39,22 +43,27 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
+      build_number: ${{ steps.v.outputs.build_number }}
       prerelease: ${{ steps.v.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v7
       - id: v
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
-          full=$(grep -E '^version:' pubspec.yaml | sed -E 's/version:[[:space:]]*//' | tr -d '[:space:]')
-          version="${full%%+*}"
-          if [[ "$full" != *+* ]]; then
-            echo "::error::pubspec.yaml version '$full' has no +build number (Android versionCode)."
-            exit 1
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+              echo "::error::Tag $GITHUB_REF_NAME is not a version like v1.2.3 or v1.2.3-alpha.1."
+              exit 1
+            fi
+          else
+            version="0.0.0-dev.$RUN_NUMBER"
           fi
-          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match pubspec.yaml version v$version."
-            exit 1
-          fi
+          build_number=$(( RUN_NUMBER * 10 + RUN_ATTEMPT ))
+          echo "Version $version, build $build_number"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build_number=$build_number" >> "$GITHUB_OUTPUT"
           if [[ "$version" == *-* ]]; then echo "prerelease=true"; else echo "prerelease=false"; fi >> "$GITHUB_OUTPUT"
 
   android:
@@ -93,10 +102,10 @@ jobs:
       - run: flutter pub get
 
       - name: Build APK
-        run: flutter build apk --release --target-platform android-arm64
+        run: flutter build apk --release --target-platform android-arm64 --build-name=${{ needs.version.outputs.version }} --build-number=${{ needs.version.outputs.build_number }}
 
       - name: Build App Bundle
-        run: flutter build appbundle --release
+        run: flutter build appbundle --release --build-name=${{ needs.version.outputs.version }} --build-number=${{ needs.version.outputs.build_number }}
 
       - name: Collect outputs
         run: |
@@ -134,7 +143,7 @@ jobs:
 
       - run: flutter pub get
 
-      - run: flutter build windows --release
+      - run: flutter build windows --release --build-name=${{ needs.version.outputs.version }} --build-number=${{ needs.version.outputs.build_number }}
 
       - name: Package ZIP
         shell: pwsh

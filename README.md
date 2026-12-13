@@ -115,8 +115,7 @@ Releases are built and published by GitHub Actions when a version tag is pushed.
 lib/main.dart           # The app: UI, timer logic, notifications
 assets/                 # Logo and splash artwork
 android/ windows/ ...   # Platform runners
-build_and_release.*     # Build APK + Windows ZIP for a GitHub release
-bump_version.ps1        # Bump the version in pubspec.yaml
+build_and_release.*     # Manual fallback: build APK + Windows ZIP locally
 docs/                   # Developer documentation
 store/play/             # Google Play listing graphics
 .github/workflows/      # CI and release automation

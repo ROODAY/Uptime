@@ -4,27 +4,30 @@ This guide covers local builds, versioning, and how releases are produced. For a
 
 ## Automated releases (recommended)
 
-Releases are built by GitHub Actions ([`.github/workflows/release.yml`](../.github/workflows/release.yml)):
+Releases are built by GitHub Actions ([`.github/workflows/release.yml`](../.github/workflows/release.yml)). To release, push a version tag:
 
-1. Bump the version: `.\bump_version.ps1 alpha` (or `beta`, `patch`, ...). This updates `version:` in `pubspec.yaml`, including the `+N` build number.
-2. Commit, then tag and push using the version **without** `+N`:
-   ```sh
-   git tag v0.1.0-alpha.5
-   git push origin v0.1.0-alpha.5
-   ```
-3. The workflow then:
-   - builds a signed APK and AAB, plus a Windows ZIP,
-   - creates a GitHub Release (marked pre-release for alpha/beta/rc) with the APK and ZIP attached,
-   - uploads the AAB to Google Play (track from the `PLAY_TRACK` repo variable, default `internal`).
+```sh
+git tag v0.1.0-alpha.5
+git push origin v0.1.0-alpha.5
+```
+
+(or create the release from GitHub's **Releases → Draft a new release** page with a new `v...` tag).
+
+The workflow then:
+- builds a signed APK and AAB, plus a Windows ZIP,
+- creates a GitHub Release (marked pre-release for `-alpha`/`-beta`/`-rc` tags) with the APK and ZIP attached and auto-generated release notes,
+- uploads the AAB to Google Play (track from the `PLAY_TRACK` repo variable, default `internal`).
 
 Every push and pull request also runs [`ci.yml`](../.github/workflows/ci.yml), which runs `flutter analyze` and builds a debug APK artifact.
 
 ### Version numbers
 
-`pubspec.yaml` holds `version: <name>+<build>`, e.g. `0.1.0-alpha.5+3`.
+There is nothing to bump by hand. CI sets both numbers:
 
-- `<name>` is the user-visible version and the git tag (`v0.1.0-alpha.5`).
-- `<build>` becomes the Android `versionCode`. Google Play rejects any upload whose `versionCode` is not higher than every previous one, so `bump_version.ps1` always increments it. Never reuse or lower it.
+- **versionName** is the tag without its `v` (`v0.1.0-alpha.5` → `0.1.0-alpha.5`).
+- **versionCode** is `run_number × 10 + run_attempt` of the release workflow. Google Play rejects any upload whose versionCode isn't higher than every earlier one, and this number only ever goes up (gaps are fine).
+
+`version:` in `pubspec.yaml` is only used for local builds.
 
 ### Secrets
 
@@ -42,46 +45,13 @@ Optional repository variables: `PLAY_TRACK` (`internal`, `alpha` = closed testin
 
 The scripts below build the same artifacts locally.
 
-### Single Source of Truth
-The version is defined **once** in `pubspec.yaml`. All builds, tags, and releases use this version automatically.
+Use these only if CI is unavailable. They read `version:` from `pubspec.yaml`, so set it first.
 
-### Quick Release Workflow
+```powershell
+.\build_and_release.ps1
+```
 
-1. **Update version** (if needed):
-   ```powershell
-   .\bump_version.ps1 alpha    # For alpha releases
-   .\bump_version.ps1 beta     # For beta releases
-   .\bump_version.ps1 patch    # For patch releases
-   ```
-
-2. **Build and prepare release**:
-   ```powershell
-   .\build_and_release.ps1
-   ```
-   This will:
-   - Read version from `pubspec.yaml`
-   - Build the Android APK
-   - Build the Windows executable and package it as a ZIP
-   - Show you the exact commands to create the GitHub release
-
-3. **Create GitHub release**:
-   - Follow the instructions shown by the script
-   - Upload the APK and/or Windows ZIP from the `releases/` folder
-   - Mark as pre-release for alpha/beta versions
-
-### Version Bumping
-
-The `bump_version.ps1` script helps increment versions:
-- `alpha` - Increment alpha version (0.1.0-alpha.1 → 0.1.0-alpha.2)
-- `beta` - Move to beta (0.1.0-alpha.1 → 0.1.0-beta.1)
-- `rc` - Move to release candidate (0.1.0-beta.1 → 0.1.0-rc.1)
-- `patch` - Bump patch version (0.1.0 → 0.1.1)
-- `minor` - Bump minor version (0.1.0 → 0.2.0)
-- `major` - Bump major version (0.1.0 → 1.0.0)
-
-### Manual Version Update
-
-Just edit `version:` in `pubspec.yaml` - the build scripts will automatically use it.
+This builds the Android APK and a Windows ZIP into `releases/` and prints the commands to tag and publish a GitHub Release. Upload the files and mark alpha/beta versions as pre-releases. To upload to Play by hand, also run `flutter build appbundle --release --build-number=<higher than the last upload>`.
 
 ## Building and Testing on Windows
 
