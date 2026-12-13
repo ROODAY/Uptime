@@ -21,6 +21,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      upload_to_play:
+        description: Upload the AAB to Google Play (fails if this versionCode was already uploaded)
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -115,11 +120,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
+      # subosito/flutter-action needs `unzip`, which windows-latest no longer ships;
+      # cloning the SDK at the pinned tag avoids that dependency.
+      - name: Install Flutter
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch $env:FLUTTER_VERSION https://github.com/flutter/flutter.git "$env:RUNNER_TEMP\flutter"
+          "$env:RUNNER_TEMP\flutter\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & "$env:RUNNER_TEMP\flutter\bin\flutter.bat" --version
 
       - run: flutter pub get
 
@@ -159,6 +167,7 @@ jobs:
   google-play:
     name: Upload to Google Play
     needs: [version, android]
+    if: github.ref_type == 'tag' || inputs.upload_to_play
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
@@ -172,5 +181,5 @@ jobs:
           packageName: com.rooday.uptime
           releaseFiles: dist/*.aab
           releaseName: ${{ needs.version.outputs.version }}
-          track: ${{ vars.PLAY_TRACK || 'internal' }}
+          tracks: ${{ vars.PLAY_TRACK || 'internal' }}
           status: ${{ vars.PLAY_RELEASE_STATUS || 'draft' }}
