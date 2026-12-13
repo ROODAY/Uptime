@@ -1,5 +1,7 @@
 # Privacy Policy
 
+Also published at <https://rooday.com/Uptime/privacy.html>. Keep the two in sync.
+
 _Last updated: December 12, 2026_
 
 Uptime is a sit/stand timer developed by Rudhra Raveendran ("ROODAY"). This policy applies to the Uptime app on all platforms (Android, Windows, iOS, macOS, and Linux), including the version distributed on Google Play.

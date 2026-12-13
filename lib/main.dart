@@ -1288,8 +1288,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   }
 }
 
-const String _privacyPolicyUrl =
-    'https://github.com/ROODAY/Uptime/blob/main/PRIVACY.md';
+const String _privacyPolicyUrl = 'https://rooday.com/Uptime/privacy.html';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({

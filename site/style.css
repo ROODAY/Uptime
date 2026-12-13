@@ -313,3 +313,10 @@ section { scroll-margin-top: 1rem; }
   margin: 0;
   padding: 0;
 }
+
+/* Privacy policy page */
+.prose { max-width: 44rem; padding-top: 3rem; padding-bottom: 4rem; }
+.prose h1 { font-size: 2.25rem; margin: 0 0 .5rem; }
+.prose h2 { font-size: 1.35rem; margin: 2.25rem 0 .5rem; }
+.prose p, .prose li { line-height: 1.65; }
+.prose ul { padding-left: 1.25rem; }
