@@ -44,7 +44,8 @@ Uptime fixes that. Set how long you want to sit and stand (and, if you like, tak
 - ⏱️ **Sit / Stand cycles.** Set your own durations for each phase.
 - 🚶 **Optional walk phase.** Add a walk break every *N* cycles.
 - 🔔 **Reliable reminders.** Notifications when a phase is about to end and when it switches, scheduled with exact alarms so they fire on time.
-- 😴 **Snooze from the notification.** Delay the next phase by 5 or 10 minutes without opening the app.
+- 😴 **Snooze from the notification.** Delay the next phase by 5 or 10 minutes without opening the app (Android, Windows, Linux).
+- 📥 **System tray (Windows, Linux).** Turn on *Close to system tray* in Settings and Uptime keeps running, and reminding you, after you close the window.
 - ⏭️ **Full control mid-session.** Add time, skip a phase, pause, or stop at any point.
 - 💡 **Keep screen on.** Optional, for a desk-side timer display.
 - 🌗 **Light, dark, or system theme.**
@@ -73,7 +74,7 @@ Uptime fixes that. Set how long you want to sit and stand (and, if you like, tak
 
 **Windows:** download `uptime-windows-<version>.zip`, extract it anywhere, and run `uptime.exe`. No installer needed. Windows SmartScreen may warn about an unrecognized app; choose **More info → Run anyway**.
 
-**Linux:** download `uptime-linux-x64-<version>.tar.gz`, extract it into a folder (`mkdir uptime && tar -xzf uptime-linux-x64-*.tar.gz -C uptime`), and run `./uptime`. Needs GTK 3 and a desktop with a notification service (GNOME, KDE, and most others). Built on Ubuntu 22.04, so it needs glibc 2.35 or newer.
+**Linux:** download `uptime-linux-x64-<version>.tar.gz`, extract it into a folder (`mkdir uptime && tar -xzf uptime-linux-x64-*.tar.gz -C uptime`), and run `./uptime`. Needs GTK 3, `libayatana-appindicator3` (for the tray icon), and a desktop with a notification service (GNOME, KDE, and most others). On stock GNOME the tray icon needs the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/). Built on Ubuntu 22.04, so it needs glibc 2.35 or newer.
 
 ### Permissions (Android)
 
@@ -93,7 +94,7 @@ Uptime is a single [Flutter](https://flutter.dev) app.
 - Flutter SDK (Dart `^3.7.2`)
 - For Android: Android SDK + JDK 17
 - For Windows: Visual Studio with the "Desktop development with C++" workload
-- For Linux: `clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev` (Debian/Ubuntu package names)
+- For Linux: `clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev libayatana-appindicator3-dev` (Debian/Ubuntu package names)
 
 ```sh
 git clone https://github.com/ROODAY/Uptime.git

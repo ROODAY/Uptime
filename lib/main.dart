@@ -11,9 +11,17 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'desktop_tray.dart';
+
 const String _themeModeKey = 'theme_mode';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  try {
+    await DesktopTray.instance.init();
+  } catch (e) {
+    print('[ERROR] Failed to initialize desktop tray: $e');
+  }
   runApp(const MainApp());
 }
 
@@ -284,10 +292,15 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   }
 
   void _onNotificationResponse(NotificationResponse response) {
-    if (response.payload == 'delay5') {
+    // Buttons report their id in actionId; payload is the notification's own.
+    final String? action = response.actionId ?? response.payload;
+    if (action == 'delay5') {
       _addTimeToCurrentPhase(5 * (useSeconds ? 1 : 60));
-    } else if (response.payload == 'delay10') {
+    } else if (action == 'delay10') {
       _addTimeToCurrentPhase(10 * (useSeconds ? 1 : 60));
+    } else {
+      // Notification body clicked: bring the window back if it's in the tray.
+      DesktopTray.instance.showWindow();
     }
   }
 
@@ -386,8 +399,10 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
         enableVibration: true,
         vibrationPattern: Int64List.fromList([0, 200, 100, 200]), // Short vibration pattern
         actions: <AndroidNotificationAction>[
-          AndroidNotificationAction('delay5', 'Delay 5 $delayUnit'),
-          AndroidNotificationAction('delay10', 'Delay 10 $delayUnit'),
+          // showsUserInterface routes the tap to the app's foreground handler,
+          // which applies the delay; the background handler can't reach the timer.
+          AndroidNotificationAction('delay5', 'Delay 5 $delayUnit', showsUserInterface: true),
+          AndroidNotificationAction('delay10', 'Delay 10 $delayUnit', showsUserInterface: true),
         ],
       );
 
@@ -439,16 +454,11 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
       
       if (scheduleDelay <= 0) {
         // If the warning time has already passed, show immediately
-        const WindowsNotificationDetails windowsNotificationDetails =
-            WindowsNotificationDetails();
         await flutterLocalNotificationsPlugin!.show(
           0,
           'Phase ending soon',
-          'Current phase ($currentPhase) will end soon.',
-          const NotificationDetails(
-            windows: windowsNotificationDetails,
-            linux: LinuxNotificationDetails(),
-          ),
+          'Current phase ($currentPhase) will end soon. Delay?',
+          _desktopWarningDetails(),
         );
         return;
       }
@@ -458,17 +468,12 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
       
       // Use a Timer to show the notification after the delay
       _windowsWarningTimer = Timer(Duration(seconds: scheduleDelay), () async {
-        const WindowsNotificationDetails windowsNotificationDetails =
-            WindowsNotificationDetails();
         try {
           await flutterLocalNotificationsPlugin!.show(
             0,
             'Phase ending soon',
-            'Current phase ($currentPhase) will end soon.',
-            const NotificationDetails(
-              windows: windowsNotificationDetails,
-              linux: LinuxNotificationDetails(),
-            ),
+            'Current phase ($currentPhase) will end soon. Delay?',
+            _desktopWarningDetails(),
           );
           print('[DEBUG] Warning notification shown via Timer');
         } catch (e) {
@@ -481,6 +486,25 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
         print('[DEBUG] Warning notification scheduled via Timer for: $scheduledTime');
       }
     }
+  }
+
+  /// Windows/Linux warning notification with Delay buttons.
+  NotificationDetails _desktopWarningDetails() {
+    final String delayUnit = useSeconds ? 'sec' : 'min';
+    return NotificationDetails(
+      windows: WindowsNotificationDetails(
+        actions: <WindowsAction>[
+          WindowsAction(content: 'Delay 5 $delayUnit', arguments: 'delay5'),
+          WindowsAction(content: 'Delay 10 $delayUnit', arguments: 'delay10'),
+        ],
+      ),
+      linux: LinuxNotificationDetails(
+        actions: <LinuxNotificationAction>[
+          LinuxNotificationAction(key: 'delay5', label: 'Delay 5 $delayUnit'),
+          LinuxNotificationAction(key: 'delay10', label: 'Delay 10 $delayUnit'),
+        ],
+      ),
+    );
   }
 
   Future<void> _schedulePhaseSwitchNotification(
@@ -1398,6 +1422,31 @@ class SettingsScreen extends StatelessWidget {
               }
             },
           ),
+          if (DesktopTray.isSupported) ...[
+            const Divider(),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Text(
+                'Window',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+            ValueListenableBuilder<bool>(
+              valueListenable: DesktopTray.instance.closeToTray,
+              builder: (context, closeToTray, _) => SwitchListTile(
+                title: const Text('Close to system tray'),
+                subtitle: const Text(
+                  'Keep running in the tray when the window is closed, so reminders still fire',
+                ),
+                value: closeToTray,
+                onChanged: (value) =>
+                    DesktopTray.instance.setCloseToTray(value),
+              ),
+            ),
+          ],
           const Divider(),
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 16, 16, 8),

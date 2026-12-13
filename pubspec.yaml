@@ -16,6 +16,8 @@ dependencies:
   permission_handler: ^11.3.1
   android_intent_plus: ^5.3.0
   wakelock_plus: ^1.2.8
+  window_manager: ^0.5.2
+  tray_manager: ^0.5.3
 
 dev_dependencies:
   flutter_test:
@@ -26,6 +28,9 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/tray_icon.ico
+    - assets/tray_icon.png
 
 flutter_launcher_icons:
   android: true

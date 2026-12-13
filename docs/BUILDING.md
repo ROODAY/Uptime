@@ -155,7 +155,7 @@ The app uses `flutter_local_notifications` which supports Windows. Notifications
 Install the build dependencies (Debian/Ubuntu names):
 
 ```sh
-sudo apt-get install clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
+sudo apt-get install clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev libayatana-appindicator3-dev
 ```
 
 Then:
