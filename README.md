@@ -1,143 +1,152 @@
-# Uptime
+<p align="center">
+  <img src="assets/logo.png" width="128" alt="Uptime logo" />
+</p>
 
-A simple sit/stand timer app for Android, iOS, and Windows.
+<h1 align="center">Uptime</h1>
 
-## Building and Releasing
+<p align="center">
+  <b>A simple, no-nonsense sit/stand timer for your standing desk.</b><br/>
+  Free, open source, no account, no ads, no tracking.
+</p>
 
-### Single Source of Truth
-The version is defined **once** in `pubspec.yaml`. All builds, tags, and releases use this version automatically.
+<p align="center">
+  <a href="https://github.com/ROODAY/Uptime/releases/latest"><img src="https://img.shields.io/github/v/release/ROODAY/Uptime?include_prereleases&label=release" alt="Latest release" /></a>
+  <a href="https://github.com/ROODAY/Uptime/releases"><img src="https://img.shields.io/github/downloads/ROODAY/Uptime/total" alt="Downloads" /></a>
+  <a href="https://github.com/ROODAY/Uptime/actions/workflows/ci.yml"><img src="https://github.com/ROODAY/Uptime/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <img src="https://img.shields.io/badge/platforms-Android%20%7C%20Windows-blue" alt="Platforms" />
+  <img src="https://img.shields.io/badge/built%20with-Flutter-02569B?logo=flutter" alt="Built with Flutter" />
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/ROODAY/Uptime" alt="MIT License" /></a>
+</p>
 
-### Quick Release Workflow
+<p align="center">
+  <a href="#download">Download</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#building-from-source">Build</a> ·
+  <a href="#contributing">Contributing</a> ·
+  <a href="https://github.com/ROODAY/Uptime/issues">Report a bug</a>
+</p>
 
-1. **Update version** (if needed):
-   ```powershell
-   .\bump_version.ps1 alpha    # For alpha releases
-   .\bump_version.ps1 beta     # For beta releases
-   .\bump_version.ps1 patch    # For patch releases
-   ```
+---
 
-2. **Build and prepare release**:
-   ```powershell
-   .\build_and_release.ps1
-   ```
-   This will:
-   - Read version from `pubspec.yaml`
-   - Build the Android APK
-   - Build the Windows executable and package it as a ZIP
-   - Show you the exact commands to create the GitHub release
+> [!WARNING]
+> Uptime is in **alpha**. Expect rough edges.
+> Bug reports and feedback are very welcome.
 
-3. **Create GitHub release**:
-   - Follow the instructions shown by the script
-   - Upload the APK and/or Windows ZIP from the `releases/` folder
-   - Mark as pre-release for alpha/beta versions
+## About
 
-### Version Bumping
+You bought a standing desk. You then sat at it for six months straight.
 
-The `bump_version.ps1` script helps increment versions:
-- `alpha` - Increment alpha version (0.1.0-alpha.1 → 0.1.0-alpha.2)
-- `beta` - Move to beta (0.1.0-alpha.1 → 0.1.0-beta.1)
-- `rc` - Move to release candidate (0.1.0-beta.1 → 0.1.0-rc.1)
-- `patch` - Bump patch version (0.1.0 → 0.1.1)
-- `minor` - Bump minor version (0.1.0 → 0.2.0)
-- `major` - Bump major version (0.1.0 → 1.0.0)
+Uptime fixes that. Set how long you want to sit and stand (and, if you like, take a walk), press **Start**, and Uptime reminds you when it's time to switch, even when the app is in the background or your screen is off.
 
-### Manual Version Update
+## Features
 
-Just edit `version:` in `pubspec.yaml` - the build scripts will automatically use it.
+- ⏱️ **Sit / Stand cycles.** Set your own durations for each phase.
+- 🚶 **Optional walk phase.** Add a walk break every *N* cycles.
+- 🔔 **Reliable reminders.** Notifications when a phase is about to end and when it switches, scheduled with exact alarms so they fire on time.
+- 😴 **Snooze from the notification.** Delay the next phase by 5 or 10 minutes without opening the app.
+- ⏭️ **Full control mid-session.** Add time, skip a phase, pause, or stop at any point.
+- 💡 **Keep screen on.** Optional, for a desk-side timer display.
+- 🌗 **Light, dark, or system theme.**
+- 🔒 **Private by design.** No accounts, no analytics, no network access. Everything stays on your device.
 
-## Building and Testing on Windows
+## Screenshots
 
-### Prerequisites
+<p align="center">
+  <img src="store/play/screenshots/1-setup.png" width="200" alt="Setting sit and stand durations" />
+  <img src="store/play/screenshots/2-walk-phase.png" width="200" alt="Optional walk phase" />
+  <img src="store/play/screenshots/3-running.png" width="200" alt="Timer running" />
+  <img src="store/play/screenshots/4-dark-mode.png" width="200" alt="Dark mode" />
+</p>
 
-1. **Enable Windows desktop support** (if not already enabled):
-   ```powershell
-   flutter config --enable-windows-desktop
-   ```
+## Download
 
-2. **Verify Windows is available**:
-   ```powershell
-   flutter devices
-   ```
-   You should see `Windows (desktop)` in the list.
+| Platform | Status | Get it |
+| --- | --- | --- |
+| **Android** | ✅ Alpha | [APK from GitHub Releases](https://github.com/ROODAY/Uptime/releases/latest) · Google Play (coming soon) |
+| **Windows** | ✅ Alpha | [Portable ZIP from GitHub Releases](https://github.com/ROODAY/Uptime/releases/latest) |
+| **iOS** | 🚧 In progress | n/a |
+| **macOS** | 🚧 In progress | n/a |
+| **Linux** | 🚧 In progress | n/a |
 
-### Running on Windows
+**Android:** download `uptime-<version>.apk` and open it to install. You may need to allow installs from your browser or file manager. The APK is built for 64-bit ARM devices (nearly every phone from the last several years).
 
-**Run in debug mode:**
-```powershell
-flutter run -d windows
-```
+**Windows:** download `uptime-windows-<version>.zip`, extract it anywhere, and run `uptime.exe`. No installer needed. Windows SmartScreen may warn about an unrecognized app; choose **More info → Run anyway**.
 
-**Run in release mode:**
-```powershell
-flutter run -d windows --release
-```
+### Permissions (Android)
 
-### Building Windows Executable
+| Permission | Why |
+| --- | --- |
+| Notifications | To tell you when to switch phases. |
+| Alarms & reminders (exact alarms) | So reminders fire on time instead of being batched by the system. |
+| Vibrate | Vibration on reminders. |
 
-**Debug build:**
-```powershell
-flutter build windows --debug
-```
-Output: `build\windows\x64\runner\Debug\uptime.exe`
+Uptime does not request internet access.
 
-**Release build:**
-```powershell
+## Building from source
+
+Uptime is a single [Flutter](https://flutter.dev) app.
+
+**Prerequisites**
+- Flutter SDK (Dart `^3.7.2`)
+- For Android: Android SDK + JDK 17
+- For Windows: Visual Studio with the "Desktop development with C++" workload
+
+```sh
+git clone https://github.com/ROODAY/Uptime.git
+cd Uptime
+flutter pub get
+
+# Run on a connected device / desktop
+flutter run                 # pick a device
+flutter run -d windows      # Windows desktop
+
+# Release builds
+flutter build apk --release --target-platform android-arm64
 flutter build windows --release
 ```
-Output: `build\windows\x64\runner\Release\uptime.exe`
 
-**Using the build script:**
-The `build_and_release.ps1` script automatically builds Windows and creates a ZIP file containing the executable and all required DLLs. Users can extract the ZIP and run `uptime.exe` directly - no installation required.
+Release builds for Android are signed using `android/key.properties`, which is not committed. Without it, use `flutter run` or a debug build.
 
-**Note:** For a more professional installer (MSIX), you can use the `msix` package, but the ZIP approach is simpler and works well for distribution.
+Releases are built and published by GitHub Actions when a version tag is pushed. For versioning, releases, Windows code signing, and troubleshooting, see **[docs/BUILDING.md](docs/BUILDING.md)**.
 
-### Code Signing Windows Executable
+## Project structure
 
-To avoid the "Unknown Publisher" warning when users run your Windows executable, you can sign it with a code signing certificate. The build script supports automatic code signing if configured.
+```
+lib/main.dart           # The app: UI, timer logic, notifications
+assets/                 # Logo and splash artwork
+android/ windows/ ...   # Platform runners
+build_and_release.*     # Build APK + Windows ZIP for a GitHub release
+bump_version.ps1        # Bump the version in pubspec.yaml
+docs/                   # Developer documentation
+store/play/             # Google Play listing graphics
+.github/workflows/      # CI and release automation
+```
 
-**Option 1: Using a PFX Certificate File**
+## Contributing
 
-1. Obtain a code signing certificate (from a Certificate Authority like DigiCert, Sectigo, etc.) or create a self-signed certificate for testing
-2. Set environment variables before running the build script:
-   ```powershell
-   $env:WINDOWS_SIGN_CERT_PATH = "C:\path\to\your\certificate.pfx"
-   $env:WINDOWS_SIGN_CERT_PASSWORD = "your-certificate-password"
-   .\build_and_release.ps1
-   ```
+Contributions are welcome, whether a bug report, a feature idea, or a pull request.
 
-**Option 2: Using a Certificate from Windows Certificate Store**
+1. **Found a bug or have an idea?** [Open an issue](https://github.com/ROODAY/Uptime/issues). Include your platform, OS version, and app version (Settings or the release you installed).
+2. **Want to send a fix?** Fork the repo, create a branch, and open a pull request against `main`. Keep PRs focused on one change, and run `flutter analyze` before submitting.
+3. **Bigger changes** (new platforms, new features): open an issue first so we can agree on the approach.
 
-1. Import your certificate into the Windows certificate store
-2. Find the certificate thumbprint:
-   ```powershell
-   Get-ChildItem -Path Cert:\CurrentUser\My | Where-Object {$_.Subject -like "*Your Name*"} | Select-Object Thumbprint, Subject
-   ```
-3. Set environment variables before running the build script:
-   ```powershell
-   $env:WINDOWS_SIGN_CERT_THUMBPRINT = "your-certificate-thumbprint"
-   $env:WINDOWS_SIGN_CERT_STORE = "My"  # Optional, defaults to "My"
-   .\build_and_release.ps1
-   ```
+## Roadmap
 
-**Requirements:**
-- Windows SDK must be installed (for `signtool.exe`)
-- The script will automatically locate `signtool.exe` in the Windows SDK installation
-- If no certificate is configured, the build will complete without signing (you'll see a note in the output)
+- [x] Android
+- [x] Windows
+- [x] Dark mode
+- [ ] Google Play release
+- [ ] Remember timer settings between launches
+- [ ] Resume a running timer after the app is closed
+- [ ] Restore reminders after a device restart
+- [ ] iOS and macOS
+- [ ] Linux
+- [x] Automated builds via GitHub Actions
 
-**Note:** Self-signed certificates will still show a warning, but it's better than "Unknown Publisher". For production releases, use a certificate from a trusted Certificate Authority.
+## Privacy
 
-### Testing Notifications on Windows
+Uptime collects no data. No accounts, analytics, ads, or tracking, and everything stays on your device. See the [privacy policy](PRIVACY.md).
 
-The app uses `flutter_local_notifications` which supports Windows. Notifications will appear in the Windows notification center:
+## License
 
-1. Start the timer in the app
-2. Wait for the scheduled notification time
-3. Check the Windows notification center (bottom-right corner) for notifications
-
-**Note:** Windows doesn't require notification permissions like Android, so notifications should work immediately.
-
-### Troubleshooting
-
-- If you see errors about missing Windows support, ensure you've run `flutter config --enable-windows-desktop`
-- If notifications don't appear, check Windows notification settings to ensure notifications are enabled for the app
-- The app will work the same way as on Android - notifications are scheduled and will appear at the appropriate times
+Uptime is released under the [MIT License](LICENSE).
