@@ -19,6 +19,7 @@
 </p>
 
 <p align="center">
+  <a href="https://rooday.com/Uptime">Website</a> ·
   <a href="#download">Download</a> ·
   <a href="#features">Features</a> ·
   <a href="#building-from-source">Build</a> ·

@@ -1,0 +1,56 @@
+name: Pages
+
+# Deploys the landing page in site/ to GitHub Pages (https://rooday.com/Uptime/).
+# Images are copied in from store/play/ at build time so they aren't duplicated in git.
+# One-time setup: Settings > Pages > Source: GitHub Actions.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'store/play/icon-512.png'
+      - 'store/play/feature-graphic.png'
+      - 'store/play/screenshots/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/configure-pages@v6
+
+      - name: Assemble site
+        run: |
+          mkdir -p _site/images/screenshots
+          cp -r site/. _site/
+          cp store/play/icon-512.png store/play/feature-graphic.png _site/images/
+          cp store/play/screenshots/*.png _site/images/screenshots/
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
