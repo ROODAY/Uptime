@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Uptime: a simple sit/stand timer for your standing desk</title>
-  <meta name="description" content="Uptime is a free, open-source sit/stand timer for your standing desk. Custom sit, stand, and walk phases, reliable reminders, and no accounts, ads, or tracking. Android and Windows." />
+  <meta name="description" content="Uptime is a free, open-source sit/stand timer for your standing desk. Custom sit, stand, and walk phases, reliable reminders, and no accounts, ads, or tracking. Android, Windows, and Linux." />
   <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" content="#3468a0" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#0e1622" media="(prefers-color-scheme: dark)" />
@@ -67,9 +67,13 @@
               <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M3 5.1 10.4 4v7.1H3V5.1Zm0 13.8 7.4 1.1v-7.1H3v6Zm8.2 1.2L21 21.5v-8.6h-9.8v7.2Zm0-16.2v7.2H21V2.5l-9.8 1.4Z"/></svg>
               Download for Windows
             </a>
+            <a class="btn btn-primary" href="https://github.com/ROODAY/Uptime/releases/latest">
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M3 4h18a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm1 2v12h16V6H4Zm2.3 2.3 3.7 3.7-3.7 3.7-1.4-1.4 2.3-2.3-2.3-2.3 1.4-1.4ZM11 15h6v2h-6v-2Z"/></svg>
+              Download for Linux
+            </a>
           </div>
           <p class="cta-note">
-            Android APK and Windows ZIP from GitHub Releases. Google Play coming soon.
+            Android APK, Windows ZIP, and Linux tarball from GitHub Releases. Google Play coming soon.
             <a href="https://github.com/ROODAY/Uptime">View the source on GitHub</a>.
           </p>
         </div>
@@ -111,12 +115,17 @@
           <li class="feature">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h8l-8 8h8M14 12h6l-6 8h6"/></svg>
             <h3>Snooze from the notification</h3>
-            <p>Delay the next phase by 5 or 10 minutes without opening the app.</p>
+            <p>Delay the next phase by 5 or 10 minutes right from the reminder, without opening the app. On Android, Windows, and Linux.</p>
           </li>
           <li class="feature">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5v14l9-7-9-7ZM18 5v14"/></svg>
             <h3>Full control mid-session</h3>
             <p>Add time, skip a phase, pause, or stop at any point.</p>
+          </li>
+          <li class="feature">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 14h5l1.5 3h5L16 14h5v6H3v-6ZM12 3v9M8.5 8.5 12 12l3.5-3.5"/></svg>
+            <h3>Lives in the system tray</h3>
+            <p>On Windows and Linux, close the window and Uptime keeps running in the tray, so reminders still fire.</p>
           </li>
           <li class="feature">
             <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
@@ -186,7 +195,12 @@
             <p><a class="btn btn-primary" href="https://github.com/ROODAY/Uptime/releases/latest">Get the ZIP</a></p>
           </div>
           <div class="platform">
-            <h3>iOS, macOS &amp; Linux</h3>
+            <h3>Linux</h3>
+            <p>Download <code>uptime-linux-x64-&lt;version&gt;.tar.gz</code>, extract it into a folder, and run <code>./uptime</code>. Needs GTK 3, <code>libayatana-appindicator3</code> (for the tray icon), and a desktop with notifications. Built for x64 distros from Ubuntu 22.04 on.</p>
+            <p><a class="btn btn-primary" href="https://github.com/ROODAY/Uptime/releases/latest">Get the tarball</a></p>
+          </div>
+          <div class="platform">
+            <h3>iOS &amp; macOS</h3>
             <p>In progress. Follow along or build from source on <a href="https://github.com/ROODAY/Uptime">GitHub</a>.</p>
           </div>
         </div>
