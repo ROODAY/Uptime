@@ -116,7 +116,10 @@ jobs:
   windows:
     name: Build Windows
     needs: version
-    runs-on: windows-latest
+    # Pinned: windows-latest ships Visual Studio 18, whose MSVC removed the /await
+    # coroutine option that flutter_local_notifications_windows and
+    # permission_handler_windows still use. Revisit when those plugins update.
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v7
 
