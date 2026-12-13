@@ -13,7 +13,7 @@
   <a href="https://github.com/ROODAY/Uptime/releases/latest"><img src="https://img.shields.io/github/v/release/ROODAY/Uptime?include_prereleases&label=release" alt="Latest release" /></a>
   <a href="https://github.com/ROODAY/Uptime/releases"><img src="https://img.shields.io/github/downloads/ROODAY/Uptime/total" alt="Downloads" /></a>
   <a href="https://github.com/ROODAY/Uptime/actions/workflows/ci.yml"><img src="https://github.com/ROODAY/Uptime/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <img src="https://img.shields.io/badge/platforms-Android%20%7C%20Windows-blue" alt="Platforms" />
+  <img src="https://img.shields.io/badge/platforms-Android%20%7C%20Windows%20%7C%20Linux-blue" alt="Platforms" />
   <img src="https://img.shields.io/badge/built%20with-Flutter-02569B?logo=flutter" alt="Built with Flutter" />
   <a href="LICENSE"><img src="https://img.shields.io/github/license/ROODAY/Uptime" alt="MIT License" /></a>
 </p>
@@ -67,11 +67,13 @@ Uptime fixes that. Set how long you want to sit and stand (and, if you like, tak
 | **Windows** | ✅ Alpha | [Portable ZIP from GitHub Releases](https://github.com/ROODAY/Uptime/releases/latest) |
 | **iOS** | 🚧 In progress | n/a |
 | **macOS** | 🚧 In progress | n/a |
-| **Linux** | 🚧 In progress | n/a |
+| **Linux** | ✅ Alpha | [x64 tarball from GitHub Releases](https://github.com/ROODAY/Uptime/releases/latest) |
 
 **Android:** download `uptime-<version>.apk` and open it to install. You may need to allow installs from your browser or file manager. The APK is built for 64-bit ARM devices (nearly every phone from the last several years).
 
 **Windows:** download `uptime-windows-<version>.zip`, extract it anywhere, and run `uptime.exe`. No installer needed. Windows SmartScreen may warn about an unrecognized app; choose **More info → Run anyway**.
+
+**Linux:** download `uptime-linux-x64-<version>.tar.gz`, extract it into a folder (`mkdir uptime && tar -xzf uptime-linux-x64-*.tar.gz -C uptime`), and run `./uptime`. Needs GTK 3 and a desktop with a notification service (GNOME, KDE, and most others). Built on Ubuntu 22.04, so it needs glibc 2.35 or newer.
 
 ### Permissions (Android)
 
@@ -91,6 +93,7 @@ Uptime is a single [Flutter](https://flutter.dev) app.
 - Flutter SDK (Dart `^3.7.2`)
 - For Android: Android SDK + JDK 17
 - For Windows: Visual Studio with the "Desktop development with C++" workload
+- For Linux: `clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev` (Debian/Ubuntu package names)
 
 ```sh
 git clone https://github.com/ROODAY/Uptime.git
@@ -100,10 +103,12 @@ flutter pub get
 # Run on a connected device / desktop
 flutter run                 # pick a device
 flutter run -d windows      # Windows desktop
+flutter run -d linux        # Linux desktop
 
 # Release builds
 flutter build apk --release --target-platform android-arm64
 flutter build windows --release
+flutter build linux --release
 ```
 
 Release builds for Android are signed using `android/key.properties`, which is not committed. Without it, use `flutter run` or a debug build.
@@ -134,13 +139,13 @@ Contributions are welcome, whether a bug report, a feature idea, or a pull reque
 
 - [x] Android
 - [x] Windows
+- [x] Linux
 - [x] Dark mode
 - [ ] Google Play release
 - [ ] Remember timer settings between launches
 - [ ] Resume a running timer after the app is closed
 - [ ] Restore reminders after a device restart
 - [ ] iOS and macOS
-- [ ] Linux
 - [x] Automated builds via GitHub Actions
 
 ## Privacy

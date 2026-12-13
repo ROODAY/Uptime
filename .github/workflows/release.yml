@@ -1,8 +1,8 @@
 name: Release
 
 # Push a tag like v0.1.0-alpha.5 to release that version:
-#   1. build a signed APK + AAB and a Windows ZIP,
-#   2. publish a GitHub Release with the APK and ZIP attached,
+#   1. build a signed APK + AAB, a Windows ZIP and a Linux tarball,
+#   2. publish a GitHub Release with the APK, ZIP and tarball attached,
 #   3. upload the AAB to Google Play.
 #
 # Versions come from CI, not pubspec.yaml (which only matters for local builds):
@@ -156,9 +156,43 @@ jobs:
           name: windows
           path: dist/
 
+  linux:
+    name: Build Linux
+    needs: version
+    # Pinned to the oldest supported runner: the binary only runs on glibc versions
+    # at least as new as the one it was built against.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+
+      - run: flutter build linux --release --build-name=${{ needs.version.outputs.version }} --build-number=${{ needs.version.outputs.build_number }}
+
+      - name: Package tarball
+        run: |
+          mkdir -p dist
+          tar -czf "dist/uptime-linux-x64-${{ needs.version.outputs.version }}.tar.gz" -C build/linux/x64/release/bundle .
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: dist/
+
   github-release:
     name: GitHub Release
-    needs: [version, android, windows]
+    needs: [version, android, windows, linux]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
@@ -175,6 +209,7 @@ jobs:
           files: |
             dist/*.apk
             dist/*.zip
+            dist/*.tar.gz
 
   google-play:
     name: Upload to Google Play

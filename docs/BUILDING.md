@@ -14,11 +14,11 @@ git push origin v0.1.0-alpha.5
 (or create the release from GitHub's **Releases → Draft a new release** page with a new `v...` tag).
 
 The workflow then:
-- builds a signed APK and AAB, plus a Windows ZIP,
-- creates a GitHub Release (marked pre-release for `-alpha`/`-beta`/`-rc` tags) with the APK and ZIP attached and auto-generated release notes,
+- builds a signed APK and AAB, a Windows ZIP, and a Linux x64 tarball (on Ubuntu 22.04, so it runs on glibc 2.35+),
+- creates a GitHub Release (marked pre-release for `-alpha`/`-beta`/`-rc` tags) with the APK, ZIP and tarball attached and auto-generated release notes,
 - uploads the AAB to Google Play (track from the `PLAY_TRACK` repo variable, default `internal`).
 
-Every push and pull request also runs [`ci.yml`](../.github/workflows/ci.yml), which runs `flutter analyze` and builds a debug APK artifact.
+Every push and pull request also runs [`ci.yml`](../.github/workflows/ci.yml), which runs `flutter analyze`, builds a debug APK artifact, and checks that the Linux release build compiles.
 
 ### Version numbers
 
@@ -149,3 +149,29 @@ The app uses `flutter_local_notifications` which supports Windows. Notifications
 - If you see errors about missing Windows support, ensure you've run `flutter config --enable-windows-desktop`
 - If notifications don't appear, check Windows notification settings to ensure notifications are enabled for the app
 - The app will work the same way as on Android - notifications are scheduled and will appear at the appropriate times
+
+## Building and Testing on Linux (or WSL)
+
+Install the build dependencies (Debian/Ubuntu names):
+
+```sh
+sudo apt-get install clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
+```
+
+Then:
+
+```sh
+flutter run -d linux                 # debug run
+flutter build linux --release        # output: build/linux/x64/release/bundle/
+```
+
+Linux has no scheduled notifications in `flutter_local_notifications`, so, as on Windows, reminders use in-app timers and only fire while the app is running.
+
+### Testing in WSL
+
+WSLg (Windows 11) can show the app window, but WSL has no notification service or screensaver service by default:
+
+- Use a Flutter SDK installed inside WSL (not the Windows one under `/mnt/c`). If you clone it with git, make sure `core.autocrlf` is `false` for that clone, or the scripts fail with `bash\r: No such file or directory`.
+- Build from a copy inside the Linux filesystem (for example `~/uptime`); building on `/mnt/c` is slow.
+- Install and start a notification daemon to see notifications: `sudo apt-get install dunst libnotify-bin`, then run `dunst &` before launching the app. To see the raw calls, run `dbus-monitor --session "interface='org.freedesktop.Notifications',member='Notify'"`.
+- **Keep Screen On** logs a wake lock error under WSL (there is no `org.freedesktop.ScreenSaver` service). The timer still runs.

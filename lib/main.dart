@@ -96,8 +96,8 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   bool isRunning = false;
   bool isPaused = false;
   Timer? _timer;
-  Timer? _windowsWarningTimer; // For Windows warning notification
-  Timer? _windowsPhaseSwitchTimer; // For Windows phase switch notification
+  Timer? _windowsWarningTimer; // For Windows/Linux warning notification
+  Timer? _windowsPhaseSwitchTimer; // For Windows/Linux phase switch notification
   int _remainingSeconds = 0;
   int _walkCycleCounter = 0;
   bool developerMode = false;
@@ -248,8 +248,22 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
           _notificationsInitialized = false;
           rethrow;
         }
+      } else if (Platform.isLinux) {
+        // Linux requires its own settings; initialize() throws without them
+        const LinuxInitializationSettings initializationSettingsLinux =
+            LinuxInitializationSettings(defaultActionName: 'Open Uptime');
+        const InitializationSettings initializationSettings =
+            InitializationSettings(linux: initializationSettingsLinux);
+        final bool? initialized = await flutterLocalNotificationsPlugin!.initialize(
+          initializationSettings,
+          onDidReceiveNotificationResponse: _onNotificationResponse,
+        );
+        _notificationsInitialized = initialized ?? false;
+        if (kDebugMode) {
+          print('[DEBUG] Linux notifications initialized: ${initialized ?? false}');
+        }
       } else {
-        // Fallback for other platforms (iOS, macOS, Linux)
+        // Fallback for other platforms (iOS, macOS)
         const InitializationSettings initializationSettings =
             InitializationSettings();
         final bool? initialized = await flutterLocalNotificationsPlugin!.initialize(
@@ -278,8 +292,8 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   }
 
   Future<bool> _requestNotificationPermission() async {
-    // Windows doesn't require notification permissions
-    if (Platform.isWindows) {
+    // Windows and Linux don't require notification permissions
+    if (Platform.isWindows || Platform.isLinux) {
       return true;
     }
     
@@ -419,8 +433,8 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
           NotificationDetails(android: notificationDetails),
         );
       }
-    } else if (Platform.isWindows) {
-      // Windows doesn't support zonedSchedule, so we use a Timer instead
+    } else if (Platform.isWindows || Platform.isLinux) {
+      // Windows and Linux don't support zonedSchedule, so we use a Timer instead
       print('[DEBUG] Scheduling warning: delay=$scheduleDelay seconds');
       
       if (scheduleDelay <= 0) {
@@ -431,7 +445,10 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
           0,
           'Phase ending soon',
           'Current phase ($currentPhase) will end soon.',
-          const NotificationDetails(windows: windowsNotificationDetails),
+          const NotificationDetails(
+            windows: windowsNotificationDetails,
+            linux: LinuxNotificationDetails(),
+          ),
         );
         return;
       }
@@ -448,7 +465,10 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
             0,
             'Phase ending soon',
             'Current phase ($currentPhase) will end soon.',
-            const NotificationDetails(windows: windowsNotificationDetails),
+            const NotificationDetails(
+              windows: windowsNotificationDetails,
+              linux: LinuxNotificationDetails(),
+            ),
           );
           print('[DEBUG] Warning notification shown via Timer');
         } catch (e) {
@@ -545,8 +565,8 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
       if (secondsUntilSwitch <= 5) {
         await flutterLocalNotificationsPlugin!.cancel(0);
       }
-    } else if (Platform.isWindows) {
-      // Windows doesn't support zonedSchedule, so we use a Timer instead
+    } else if (Platform.isWindows || Platform.isLinux) {
+      // Windows and Linux don't support zonedSchedule, so we use a Timer instead
       print('[DEBUG] Scheduling phase switch: nextPhase=$nextPhase, delay=$secondsUntilSwitch seconds');
       
       const WindowsNotificationDetails windowsNotificationDetails =
@@ -561,7 +581,10 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
           1,
           'Phase switched',
           'It\'s time to $nextPhase!',
-          const NotificationDetails(windows: windowsNotificationDetails),
+          const NotificationDetails(
+            windows: windowsNotificationDetails,
+            linux: LinuxNotificationDetails(),
+          ),
         );
         return;
       }
@@ -579,7 +602,10 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
             1,
             'Phase switched',
             'It\'s time to $nextPhase!',
-            const NotificationDetails(windows: windowsNotificationDetails),
+            const NotificationDetails(
+              windows: windowsNotificationDetails,
+              linux: LinuxNotificationDetails(),
+            ),
           );
           print('[DEBUG] Phase switch notification shown via Timer');
         } catch (e) {
@@ -612,7 +638,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     
     // Enable wake lock if requested
     if (keepScreenOn) {
-      await WakelockPlus.enable();
+      await _setWakelock(true);
     }
     
     setState(() {
@@ -729,8 +755,8 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
             print('[ERROR] Failed to show phase switch notification: $e');
           }
         }
-      } else if (Platform.isWindows) {
-        // Windows doesn't need permission checks
+      } else if (Platform.isWindows || Platform.isLinux) {
+        // Windows and Linux don't need permission checks
         // Cancel any pending timers first
         _windowsWarningTimer?.cancel();
         _windowsPhaseSwitchTimer?.cancel();
@@ -741,7 +767,10 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
             1,
             'Phase switched',
             'It\'s time to $nextPhase!',
-            const NotificationDetails(windows: windowsNotificationDetails),
+            const NotificationDetails(
+              windows: windowsNotificationDetails,
+              linux: LinuxNotificationDetails(),
+            ),
           );
           print('[DEBUG] Phase switch notification shown immediately');
         } catch (e) {
@@ -811,7 +840,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     });
     // Optionally disable wake lock when paused to save battery
     if (keepScreenOn) {
-      await WakelockPlus.disable();
+      await _setWakelock(false);
     }
   }
 
@@ -825,7 +854,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     });
     // Re-enable wake lock when resuming if it was enabled
     if (keepScreenOn) {
-      await WakelockPlus.enable();
+      await _setWakelock(true);
     }
   }
 
@@ -833,7 +862,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     _timer?.cancel();
     _cancelAllNotifications();
     // Disable wake lock when stopping
-    WakelockPlus.disable();
+    _setWakelock(false);
     setState(() {
       isRunning = false;
       isPaused = false;
@@ -897,15 +926,18 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
           'If you see this, notifications are working!',
           NotificationDetails(android: notificationDetails),
         );
-    } else if (Platform.isWindows) {
-      // Windows doesn't need permission checks
+    } else if (Platform.isWindows || Platform.isLinux) {
+      // Windows and Linux don't need permission checks
       const WindowsNotificationDetails windowsNotificationDetails =
           WindowsNotificationDetails();
       await flutterLocalNotificationsPlugin!.show(
         999,
         'Test Notification',
         'If you see this, notifications are working!',
-        const NotificationDetails(windows: windowsNotificationDetails),
+        const NotificationDetails(
+          windows: windowsNotificationDetails,
+          linux: LinuxNotificationDetails(),
+        ),
       );
     }
 
@@ -925,6 +957,20 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     }
   }
 
+  // Wake lock can fail on Linux desktops without an org.freedesktop.ScreenSaver
+  // D-Bus service. A failure must not stop the timer from starting.
+  Future<void> _setWakelock(bool enable) async {
+    try {
+      if (enable) {
+        await WakelockPlus.enable();
+      } else {
+        await WakelockPlus.disable();
+      }
+    } catch (e) {
+      print('[ERROR] Failed to ${enable ? 'enable' : 'disable'} wake lock: $e');
+    }
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -932,7 +978,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     _windowsWarningTimer?.cancel();
     _windowsPhaseSwitchTimer?.cancel();
     // Always disable wake lock when disposing
-    WakelockPlus.disable();
+    _setWakelock(false);
     super.dispose();
   }
 
@@ -1223,9 +1269,9 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
                       onChanged: (v) async {
                         setState(() => keepScreenOn = v);
                         if (v) {
-                          await WakelockPlus.enable();
+                          await _setWakelock(true);
                         } else {
-                          await WakelockPlus.disable();
+                          await _setWakelock(false);
                         }
                       },
                     ),
