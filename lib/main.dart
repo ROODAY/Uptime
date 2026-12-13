@@ -1288,6 +1288,9 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   }
 }
 
+const String _privacyPolicyUrl =
+    'https://github.com/ROODAY/Uptime/blob/main/PRIVACY.md';
+
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({
     super.key,
@@ -1349,6 +1352,48 @@ class SettingsScreen extends StatelessWidget {
                 Navigator.of(context).pop();
               }
             },
+          ),
+          const Divider(),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Text(
+              'About',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.privacy_tip_outlined),
+            title: const Text('Privacy policy'),
+            subtitle: const Text('Uptime collects no data'),
+            onTap: () => showDialog(
+              context: context,
+              builder: (context) => AlertDialog(
+                title: const Text('Privacy policy'),
+                content: const Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Uptime does not collect, store, or share any personal data. '
+                      'There are no accounts, analytics, ads, or tracking. Your settings '
+                      'stay on this device.',
+                    ),
+                    SizedBox(height: 16),
+                    Text('Full policy:'),
+                    SelectableText(_privacyPolicyUrl),
+                  ],
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('OK'),
+                  ),
+                ],
+              ),
+            ),
           ),
         ],
       ),

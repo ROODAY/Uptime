@@ -26,8 +26,14 @@ if ($pubspecContent -match "version:\s*([^\s]+)") {
     exit 1
 }
 
+# Split off the build number (+N). It becomes the Android versionCode, which
+# Google Play requires to increase with every upload, so it always goes up by 1.
+$buildParts = $currentVersion -split '\+'
+$currentName = $buildParts[0]
+$buildNumber = if ($buildParts.Length -gt 1) { [int]$buildParts[1] } else { 1 }
+
 # Parse version
-$versionParts = $currentVersion -split '-'
+$versionParts = $currentName -split '-'
 $baseVersion = $versionParts[0]
 $preRelease = if ($versionParts.Length -gt 1) { $versionParts[1] } else { $null }
 
@@ -97,8 +103,10 @@ switch ($Type) {
     }
 }
 
+$newVersion = "$newVersion+$($buildNumber + 1)"
+
 # Update pubspec.yaml
-$newContent = $pubspecContent -replace "version:\s*$currentVersion", "version: $newVersion"
+$newContent = $pubspecContent -replace "version:\s*$([regex]::Escape($currentVersion))", "version: $newVersion"
 Set-Content "pubspec.yaml" -Value $newContent -NoNewline
 
 Write-Host "✓ Version updated: $currentVersion -> $newVersion" -ForegroundColor Green

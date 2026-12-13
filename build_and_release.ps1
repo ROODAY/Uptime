@@ -8,7 +8,8 @@ Write-Host "Reading version from pubspec.yaml..." -ForegroundColor Cyan
 # Read version from pubspec.yaml
 $pubspecContent = Get-Content "pubspec.yaml" -Raw
 if ($pubspecContent -match "version:\s*([^\s]+)") {
-    $version = $matches[1].Trim()
+    # Drop the build number (+N): it is the Android versionCode, not part of the release name
+    $version = ($matches[1].Trim() -split '\+')[0]
     Write-Host "Found version: $version" -ForegroundColor Green
 } else {
     Write-Host "ERROR: Could not find version in pubspec.yaml" -ForegroundColor Red

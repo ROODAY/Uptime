@@ -9,6 +9,8 @@ echo Reading version from pubspec.yaml...
 
 REM Read version from pubspec.yaml (simple grep-like approach)
 for /f "tokens=2" %%a in ('findstr /r /c:"^version:" pubspec.yaml') do set VERSION=%%a
+REM Drop the build number (+N): it is the Android versionCode, not part of the release name
+for /f "tokens=1 delims=+" %%a in ("%VERSION%") do set VERSION=%%a
 
 if "%VERSION%"=="" (
     echo ERROR: Could not find version in pubspec.yaml

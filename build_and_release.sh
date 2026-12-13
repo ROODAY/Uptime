@@ -9,6 +9,8 @@ echo "Reading version from pubspec.yaml..."
 
 # Read version from pubspec.yaml
 VERSION=$(grep -E "^version:" pubspec.yaml | sed -E 's/version:[[:space:]]*//' | tr -d '[:space:]')
+# Drop the build number (+N): it is the Android versionCode, not part of the release name
+VERSION="${VERSION%%+*}"
 
 if [ -z "$VERSION" ]; then
     echo "ERROR: Could not find version in pubspec.yaml"
