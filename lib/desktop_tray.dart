@@ -93,15 +93,22 @@ class DesktopTray with TrayListener, WindowListener {
     _trayCreated = false;
   }
 
+  bool _quitting = false;
+
   Future<void> _quit() async {
+    _quitting = true;
     await _destroyTray();
     await windowManager.setPreventClose(false);
-    await windowManager.destroy();
+    // Close the window normally (like the X button) rather than
+    // windowManager.destroy(): on Windows, destroy() only posts a quit message
+    // and the app then took ~6 seconds to exit, versus ~0.1 s for a close.
+    await windowManager.close();
   }
 
   @override
   void onWindowClose() async {
-    // Only called while preventClose is set, i.e. close-to-tray is on.
+    // window_manager reports every close, including the one _quit() starts.
+    if (_quitting) return;
     if (closeToTray.value && _trayCreated) {
       await windowManager.hide();
     } else {
