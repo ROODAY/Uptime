@@ -4,7 +4,7 @@ name: Release
 #   1. build a signed APK + AAB, a Windows ZIP, a Linux tarball and a signed,
 #      notarized macOS ZIP,
 #   2. publish a GitHub Release with the APK, ZIPs and tarball attached,
-#   3. upload the AAB to Google Play.
+#   3. upload the AAB to Google Play and the iOS IPA to TestFlight.
 #
 # Versions come from CI, not pubspec.yaml (which only matters for local builds):
 #   versionName = the tag without its leading "v" (manual runs: 0.0.0-dev.<run number>)
@@ -18,13 +18,23 @@ name: Release
 #   PLAY_SERVICE_ACCOUNT_JSON Google Play service account key (JSON)
 #   MACOS_CERTIFICATE_P12_BASE64 base64 of the Developer ID Application certificate + key (.p12)
 #   MACOS_CERTIFICATE_PASSWORD   password of that .p12
-#   NOTARY_KEY_P8_BASE64      base64 of an App Store Connect API key (.p8), for notarization
+#   NOTARY_KEY_P8_BASE64      base64 of an App Store Connect API key (.p8, Developer role or
+#                             higher), for macOS notarization and TestFlight uploads
 #   NOTARY_KEY_ID             that key's Key ID
 #   NOTARY_ISSUER_ID          App Store Connect API Issuer ID
 #   Without the NOTARY_* secrets the macOS app is signed but not notarized.
+#   IOS_CERTIFICATE_P12_BASE64   base64 of the Apple Distribution certificate + key (.p12)
+#   IOS_CERTIFICATE_PASSWORD     password of that .p12
+#   IOS_PROVISIONING_PROFILE_BASE64 base64 of the App Store provisioning profile (.mobileprovision)
 #
-# Repository variables for macOS:
+# Repository variables for macOS and iOS:
 #   MACOS_SIGNING_IDENTITY    e.g. "Developer ID Application: Name (TEAMID)"
+#   APPLE_TEAM_ID             Apple Developer Team ID
+#   IOS_PROFILE_NAME          name of the App Store provisioning profile
+#
+# iOS needs a plain x.y.z version, so the IPA's version drops the tag's pre-release
+# suffix (v0.1.0-alpha.5 -> 0.1.0; manual runs use pubspec.yaml's x.y.z). Its build
+# number is the same versionCode as Android, so every upload is unique.
 #
 # Optional repository variables:
 #   PLAY_TRACK           internal | alpha (closed testing) | beta (open testing) | production. Default: internal
@@ -38,6 +48,10 @@ on:
     inputs:
       upload_to_play:
         description: Upload the AAB to Google Play (goes straight to testers when PLAY_RELEASE_STATUS is completed)
+        type: boolean
+        default: false
+      upload_to_testflight:
+        description: Upload the iOS build to TestFlight
         type: boolean
         default: false
 
@@ -279,6 +293,115 @@ jobs:
         with:
           name: macos
           path: dist/
+
+      - name: Remove signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+
+  ios:
+    name: Build iOS
+    needs: version
+    runs-on: macos-15
+    env:
+      TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      PROFILE_NAME: ${{ vars.IOS_PROFILE_NAME }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: iOS version
+        id: iosv
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          short="${VERSION%%-*}"
+          if [[ "$VERSION" == 0.0.0-dev.* ]]; then
+            short="$(sed -n 's/^version: *\([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p' pubspec.yaml)"
+          fi
+          echo "iOS version $short"
+          echo "short=$short" >> "$GITHUB_OUTPUT"
+
+      - name: Import signing certificate and profile
+        env:
+          P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
+          echo "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          openssl pkcs12 -in "$RUNNER_TEMP/cert.p12" -passin env:P12_PASSWORD -noout && echo "p12 password OK"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$P12_PASSWORD" -f pkcs12 -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          security find-identity -v -p codesigning "$KEYCHAIN"
+          # Xcode 16+ reads profiles from the first folder, older versions from the second.
+          for dir in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME/Library/MobileDevice/Provisioning Profiles"; do
+            mkdir -p "$dir"
+            echo "$PROFILE_BASE64" | base64 --decode > "$dir/uptime-app-store.mobileprovision"
+          done
+
+      # The project uses automatic signing for local development; switch only the
+      # Runner target's Release configuration to manual signing for this build.
+      - name: Configure manual signing
+        run: |
+          perl -0pi -e 's{(97C147071CF9000F007C117D /\* Release \*/ = \{.*?PRODUCT_BUNDLE_IDENTIFIER = com\.rooday\.uptime;)}{$1\n\t\t\t\tCODE_SIGN_STYLE = Manual;\n\t\t\t\tDEVELOPMENT_TEAM = $ENV{TEAM_ID};\n\t\t\t\t"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";\n\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = "$ENV{PROFILE_NAME}";}s' ios/Runner.xcodeproj/project.pbxproj
+          if [ "$(grep -c PROVISIONING_PROFILE_SPECIFIER ios/Runner.xcodeproj/project.pbxproj)" != 1 ]; then
+            echo "::error::Could not find the Runner Release build configuration to patch."
+            exit 1
+          fi
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>provisioningProfiles</key>
+            <dict><key>com.rooday.uptime</key><string>$PROFILE_NAME</string></dict>
+            <key>uploadSymbols</key><true/>
+          </dict>
+          </plist>
+          EOF
+
+      - run: flutter pub get
+
+      - name: Build IPA
+        run: |
+          flutter build ipa --release \
+            --build-name=${{ steps.iosv.outputs.short }} --build-number=${{ needs.version.outputs.build_number }} \
+            --export-options-plist="$RUNNER_TEMP/ExportOptions.plist"
+          mkdir -p dist
+          cp build/ios/ipa/*.ipa "dist/uptime-ios-${{ needs.version.outputs.version }}.ipa"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios
+          path: dist/
+
+      - name: Upload to TestFlight
+        if: github.ref_type == 'tag' || inputs.upload_to_testflight
+        env:
+          KEY_P8_BASE64: ${{ secrets.NOTARY_KEY_P8_BASE64 }}
+          KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          # altool looks for the key as ~/private_keys/AuthKey_<KEY_ID>.p8.
+          mkdir -p "$HOME/private_keys"
+          echo "$KEY_P8_BASE64" | base64 --decode > "$HOME/private_keys/AuthKey_$KEY_ID.p8"
+          xcrun altool --upload-app --type ios --file dist/*.ipa --apiKey "$KEY_ID" --apiIssuer "$ISSUER_ID"
+          rm -rf "$HOME/private_keys"
 
       - name: Remove signing keychain
         if: always()
