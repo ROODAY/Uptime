@@ -301,7 +301,9 @@ jobs:
   ios:
     name: Build iOS
     needs: version
-    runs-on: macos-15
+    # App Store Connect only accepts builds from current Xcode (Xcode 26 now, Xcode 27
+    # from April 2027); bump this runner when Apple raises the requirement.
+    runs-on: macos-26
     env:
       TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
       PROFILE_NAME: ${{ vars.IOS_PROFILE_NAME }}
