@@ -1,8 +1,9 @@
 name: Release
 
 # Push a tag like v0.1.0-alpha.5 to release that version:
-#   1. build a signed APK + AAB, a Windows ZIP and a Linux tarball,
-#   2. publish a GitHub Release with the APK, ZIP and tarball attached,
+#   1. build a signed APK + AAB, a Windows ZIP, a Linux tarball and a signed,
+#      notarized macOS ZIP,
+#   2. publish a GitHub Release with the APK, ZIPs and tarball attached,
 #   3. upload the AAB to Google Play.
 #
 # Versions come from CI, not pubspec.yaml (which only matters for local builds):
@@ -15,6 +16,15 @@ name: Release
 #   ANDROID_KEY_ALIAS         key alias
 #   ANDROID_KEY_PASSWORD      key password
 #   PLAY_SERVICE_ACCOUNT_JSON Google Play service account key (JSON)
+#   MACOS_CERTIFICATE_P12_BASE64 base64 of the Developer ID Application certificate + key (.p12)
+#   MACOS_CERTIFICATE_PASSWORD   password of that .p12
+#   NOTARY_KEY_P8_BASE64      base64 of an App Store Connect API key (.p8), for notarization
+#   NOTARY_KEY_ID             that key's Key ID
+#   NOTARY_ISSUER_ID          App Store Connect API Issuer ID
+#   Without the NOTARY_* secrets the macOS app is signed but not notarized.
+#
+# Repository variables for macOS:
+#   MACOS_SIGNING_IDENTITY    e.g. "Developer ID Application: Name (TEAMID)"
 #
 # Optional repository variables:
 #   PLAY_TRACK           internal | alpha (closed testing) | beta (open testing) | production. Default: internal
@@ -27,9 +37,9 @@ on:
   workflow_dispatch:
     inputs:
       upload_to_play:
-        description: Upload the AAB to Google Play
+        description: Upload the AAB to Google Play (goes straight to testers when PLAY_RELEASE_STATUS is completed)
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: write
@@ -190,9 +200,91 @@ jobs:
           name: linux
           path: dist/
 
+  macos:
+    name: Build macOS
+    needs: version
+    runs-on: macos-15
+    env:
+      APP: build/macos/Build/Products/Release/Uptime.app
+      SIGNING_IDENTITY: ${{ vars.MACOS_SIGNING_IDENTITY }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+
+      # Builds with the project's ad-hoc signature; re-signed below.
+      - run: flutter build macos --release --build-name=${{ needs.version.outputs.version }} --build-number=${{ needs.version.outputs.build_number }}
+
+      - name: Import signing certificate
+        env:
+          P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
+          echo "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          security find-identity -v -p codesigning "$KEYCHAIN"
+
+      - name: Sign app
+        run: |
+          # Sign nested code first, then the app, with the hardened runtime notarization requires.
+          find "$APP/Contents/Frameworks" -depth \( -name '*.framework' -o -name '*.dylib' \) -print0 |
+            xargs -0 -I{} codesign --force --timestamp --options runtime --sign "$SIGNING_IDENTITY" {}
+          codesign --force --timestamp --options runtime \
+            --entitlements macos/Runner/Release.entitlements \
+            --sign "$SIGNING_IDENTITY" "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+      - name: Notarize and staple
+        env:
+          NOTARY_KEY_P8_BASE64: ${{ secrets.NOTARY_KEY_P8_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          if [ -z "$NOTARY_KEY_P8_BASE64" ]; then
+            echo "::warning::NOTARY_* secrets not set; the macOS app is signed but not notarized."
+            exit 0
+          fi
+          echo "$NOTARY_KEY_P8_BASE64" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+          ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" \
+            --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" \
+            --wait --timeout 30m
+          rm "$RUNNER_TEMP/notary.p8"
+          xcrun stapler staple "$APP"
+          xcrun stapler validate "$APP"
+          spctl --assess --type execute --verbose=2 "$APP"
+
+      - name: Package ZIP
+        run: |
+          mkdir -p dist
+          ditto -c -k --keepParent "$APP" "dist/uptime-macos-${{ needs.version.outputs.version }}.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: dist/
+
+      - name: Remove signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+
   github-release:
     name: GitHub Release
-    needs: [version, android, windows, linux]
+    needs: [version, android, windows, linux, macos]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
