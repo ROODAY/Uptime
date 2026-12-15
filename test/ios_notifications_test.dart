@@ -118,9 +118,11 @@ void main() {
   test('warns straight away when the warning time has already passed', () async {
     start = DateTime.now().subtract(const Duration(seconds: 1700));
     await sync(plan(count: 1));
-    final warnAt = timeOf(scheduled().first);
-    expect(warnAt.isAfter(DateTime.now()), isTrue);
-    expect(warnAt.difference(DateTime.now()).inSeconds, lessThan(3));
+    final shown = calls.singleWhere((c) => c.method == 'show').arguments;
+    expect(shown['title'], 'Phase ending soon');
+    expect(shown['payload'], isNotEmpty);
+    expect(shown['platformSpecifics']['categoryIdentifier'], 'warning-min');
+    expect(scheduled().single.arguments['title'], 'Phase switched');
   });
 
   test('only adds the new phase after one completes', () async {

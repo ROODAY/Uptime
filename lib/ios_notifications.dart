@@ -174,15 +174,23 @@ class IOSReminders {
   }) async {
     if (!_scheduled.add(id)) return;
     final generation = _generation;
+    final details = NotificationDetails(
+      iOS: DarwinNotificationDetails(categoryIdentifier: category),
+    );
     try {
+      // iOS drops a trigger that passes before it has processed the request,
+      // so show a warning that is already due instead of scheduling it.
+      if (category != null &&
+          time.difference(DateTime.now()) < const Duration(seconds: 2)) {
+        await _plugin.show(id, title, body, details, payload: payload);
+        return;
+      }
       await _plugin.zonedSchedule(
         id,
         title,
         body,
         _triggerTime(time),
-        NotificationDetails(
-          iOS: DarwinNotificationDetails(categoryIdentifier: category),
-        ),
+        details,
         payload: payload,
         androidScheduleMode: AndroidScheduleMode.exact, // Unused on iOS
       );
