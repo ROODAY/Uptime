@@ -119,7 +119,10 @@ Releases are built and published by GitHub Actions when a version tag is pushed.
 ## Project structure
 
 ```
-lib/main.dart           # The app: UI, timer logic, notifications
+lib/main.dart           # App startup and screens
+lib/timer/              # Timer rules, saved settings and session, reminder planning
+lib/reminders.dart      # Delivers reminders on each platform
+test/                   # Timer, reminder and screen tests
 assets/                 # Logo and splash artwork
 android/ windows/ ...   # Platform runners
 build_and_release.*     # Manual fallback: build APK + Windows ZIP locally
@@ -143,9 +146,9 @@ Contributions are welcome, whether a bug report, a feature idea, or a pull reque
 - [x] Linux
 - [x] Dark mode
 - [ ] Google Play release
-- [ ] Remember timer settings between launches
-- [ ] Resume a running timer after the app is closed
-- [ ] Restore reminders after a device restart
+- [x] Remember timer settings between launches
+- [x] Resume a running timer after the app is closed
+- [x] Restore reminders after a device restart
 - [ ] iOS and macOS
 - [x] Automated builds via GitHub Actions
 
