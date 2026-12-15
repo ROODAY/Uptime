@@ -12,6 +12,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'desktop_tray.dart';
+import 'macos_notifications.dart';
 
 const String _themeModeKey = 'theme_mode';
 
@@ -116,6 +117,8 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   bool warningEnabled = true;
   bool keepScreenOn = false;
   bool _notificationsInitialized = false;
+  MacOSReminders? _macOSReminders;
+  late final Future<void> _notificationSetup;
   DateTime? _phaseStartTime; // Track when current phase started
   int _phaseDurationSeconds = 0; // Total duration of current phase
 
@@ -123,8 +126,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _initNotifications();
-    // _requestNotificationPermission(); // Moved to didChangeDependencies
+    _notificationSetup = _initNotifications();
   }
   
   @override
@@ -151,7 +153,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
       setState(() {
         _remainingSeconds = newRemaining;
       });
-      print('[DEBUG] Synced timer: elapsed=$elapsed, remaining=$newRemaining');
+      _checkMacOSWarning();
     }
   }
 
@@ -160,7 +162,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     super.didChangeDependencies();
     if (!_didRequestPermissions) {
       _didRequestPermissions = true;
-      _requestNotificationPermission();
+      if (!Platform.isMacOS) _requestNotificationPermission();
     }
   }
 
@@ -270,8 +272,19 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
         if (kDebugMode) {
           print('[DEBUG] Linux notifications initialized: ${initialized ?? false}');
         }
+      } else if (Platform.isMacOS) {
+        // With permission prompts disabled, the plugin returns false even
+        // after successful registration. Check permission separately.
+        await flutterLocalNotificationsPlugin!.initialize(
+          macOSSettings,
+          onDidReceiveNotificationResponse: _onNotificationResponse,
+        );
+        _macOSReminders = MacOSReminders(flutterLocalNotificationsPlugin!);
+        _notificationsInitialized = true;
+        // macOS can leave the prompt pending indefinitely. Never block Start.
+        unawaited(_macOSReminders!.requestPermission());
       } else {
-        // Fallback for other platforms (iOS, macOS)
+        // Fallback for other platforms (iOS)
         const InitializationSettings initializationSettings =
             InitializationSettings();
         final bool? initialized = await flutterLocalNotificationsPlugin!.initialize(
@@ -294,6 +307,11 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   void _onNotificationResponse(NotificationResponse response) {
     // Buttons report their id in actionId; payload is the notification's own.
     final String? action = response.actionId ?? response.payload;
+    if (Platform.isMacOS && (action == 'delay5' || action == 'delay10')) {
+      if (!isRunning || _macOSReminders?.isCurrentWarning(response) != true) {
+        return;
+      }
+    }
     if (action == 'delay5') {
       _addTimeToCurrentPhase(5 * (useSeconds ? 1 : 60));
     } else if (action == 'delay10') {
@@ -305,6 +323,23 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   }
 
   Future<bool> _requestNotificationPermission() async {
+    if (Platform.isMacOS) {
+      await _notificationSetup;
+      try {
+        if (await _macOSReminders?.hasPermission() == true) return true;
+      } catch (error) {
+        debugPrint('Cannot check macOS notification permissions: $error');
+      }
+      if (mounted) {
+        final message = _notificationsInitialized
+            ? 'Enable Uptime in System Settings → Notifications for reminders.'
+            : 'Could not initialize notifications.';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(message)),
+        );
+      }
+      return false;
+    }
     // Windows and Linux don't require notification permissions
     if (Platform.isWindows || Platform.isLinux) {
       return true;
@@ -653,7 +688,8 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   void _startTimer() async {
     // Ensure permissions are granted before starting
     final hasPermission = await _requestNotificationPermission();
-    if (!hasPermission && mounted) {
+    if (!mounted || isRunning) return;
+    if (!hasPermission) {
       // Show a warning but allow timer to start anyway
       if (kDebugMode) {
         print('[DEBUG] Starting timer without notification permissions');
@@ -673,7 +709,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
       _setPhaseDuration();
     });
     _runTimer();
-    // _cancelAllNotifications();
+    _checkMacOSWarning();
     _scheduleWarningNotification();
     _schedulePhaseSwitchNotification(_getNextPhase(), _remainingSeconds);
   }
@@ -690,10 +726,26 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     }
   }
 
+  void _checkMacOSWarning() {
+    if (warningEnabled && !isPaused) {
+      _macOSReminders?.checkWarning(
+        phase: currentPhase,
+        remaining: _remainingSeconds,
+        warningTime: warningTime,
+        useSeconds: useSeconds,
+      );
+    }
+  }
+
   void _runTimer() {
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!isPaused && isRunning) {
+        if (Platform.isMacOS) {
+          // Switch at zero, even if macOS coalesced background timer ticks.
+          _syncTimerWithReality();
+          return;
+        }
         if (_remainingSeconds > 0) {
           setState(() {
             _remainingSeconds--;
@@ -746,6 +798,11 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   }
   
   Future<void> _handlePhaseCompleteNotifications(String nextPhase) async {
+    if (Platform.isMacOS) {
+      await _macOSReminders?.switchPhase(nextPhase);
+      if (mounted && isRunning) _checkMacOSWarning();
+      return;
+    }
     // Cancel warning notification when phase completes
     _windowsWarningTimer?.cancel();
     _windowsPhaseSwitchTimer?.cancel();
@@ -812,26 +869,30 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     setState(() {
       _remainingSeconds += seconds;
       _phaseDurationSeconds += seconds;
-      // Adjust start time to account for added time (effectively "rewinding" the clock)
-      if (_phaseStartTime != null) {
+      // On macOS the duration already includes the delay. Moving the start
+      // time as well would double it when the window regains focus.
+      if (!Platform.isMacOS && _phaseStartTime != null) {
         _phaseStartTime = _phaseStartTime!.subtract(Duration(seconds: seconds));
       }
     });
     // Cancel and reschedule notifications to reflect new timing
     _cancelAllNotifications();
     if (isRunning) {
+      _checkMacOSWarning();
       _scheduleWarningNotification();
       _schedulePhaseSwitchNotification(_getNextPhase(), _remainingSeconds);
     }
   }
 
   void _skipCurrentPhase() {
+    if (Platform.isMacOS) _cancelAllNotifications();
     _timer?.cancel();
     setState(() {
       _proceedToNextPhase();
     });
     if (isRunning) {
       _runTimer();
+      _checkMacOSWarning();
     }
   }
 
@@ -869,13 +930,18 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   }
 
   void _resumeTimer() async {
-    // Sync timer when resuming in case time passed while paused
-    if (_phaseStartTime != null) {
+    if (Platform.isMacOS) {
+      // Exclude paused time when the app next syncs with the wall clock.
+      _phaseStartTime = DateTime.now().subtract(
+        Duration(seconds: _phaseDurationSeconds - _remainingSeconds),
+      );
+    } else if (_phaseStartTime != null) {
       _syncTimerWithReality();
     }
     setState(() {
       isPaused = false;
     });
+    _checkMacOSWarning();
     // Re-enable wake lock when resuming if it was enabled
     if (keepScreenOn) {
       await _setWakelock(true);
@@ -896,12 +962,15 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   }
 
   void _cancelAllNotifications() {
+    _macOSReminders?.reset();
     _windowsWarningTimer?.cancel();
     _windowsPhaseSwitchTimer?.cancel();
     flutterLocalNotificationsPlugin?.cancelAll();
   }
 
   Future<void> _testNotification() async {
+    if (Platform.isMacOS && !await _requestNotificationPermission()) return;
+    if (!mounted) return;
     // Wait for initialization to complete if it's still in progress
     if (!_notificationsInitialized) {
       if (mounted) {
@@ -950,8 +1019,9 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
           'If you see this, notifications are working!',
           NotificationDetails(android: notificationDetails),
         );
-    } else if (Platform.isWindows || Platform.isLinux) {
-      // Windows and Linux don't need permission checks
+    } else if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+      // Otherwise macOS can silently update the previous test in history.
+      if (Platform.isMacOS) await flutterLocalNotificationsPlugin!.cancel(999);
       const WindowsNotificationDetails windowsNotificationDetails =
           WindowsNotificationDetails();
       await flutterLocalNotificationsPlugin!.show(
@@ -961,6 +1031,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
         const NotificationDetails(
           windows: windowsNotificationDetails,
           linux: LinuxNotificationDetails(),
+          macOS: DarwinNotificationDetails(),
         ),
       );
     }
