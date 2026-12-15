@@ -146,11 +146,13 @@ void main() {
     expect(scheduled(), hasLength(6));
   });
 
-  test('reset stops a sync that is still running', () async {
+  test('cancelling during a sync leaves nothing scheduled after it', () async {
+    final plugin = FlutterLocalNotificationsPlugin();
     final syncing = sync(plan());
     reminders.reset();
-    await syncing;
-    expect(scheduled(), hasLength(1));
+    await Future.wait([syncing, plugin.cancelAll()]);
+    expect(scheduled(), hasLength(6));
+    expect(calls.last.method, 'cancelAll');
   });
 
   test('retries after permission is granted', () async {

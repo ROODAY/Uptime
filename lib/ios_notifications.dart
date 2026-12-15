@@ -140,29 +140,28 @@ class IOSReminders {
     required int? warningSeconds,
     required bool useSeconds,
   }) async {
-    final generation = _generation;
-    final first = _completed;
+    // Sent together: iOS can suspend the app at any point between awaits.
+    final pending = <Future<void>>[];
     for (final (index, phase) in phases.indexed) {
       if (warningSeconds != null) {
         final warnAt = phase.end.subtract(Duration(seconds: warningSeconds));
-        await _schedule(
-          _warningId(first + index),
+        pending.add(_schedule(
+          _warningId(_completed + index),
           'Phase ending soon',
           'Current phase (${phase.phase}) will end soon. Delay?',
           warnAt.isBefore(phase.start) ? phase.start : warnAt,
           category: useSeconds ? 'warning-sec' : 'warning-min',
           payload: _warningPayload(phase.end),
-        );
-        if (generation != _generation) return;
+        ));
       }
-      await _schedule(
-        _switchId(first + index),
+      pending.add(_schedule(
+        _switchId(_completed + index),
         'Phase switched',
         "It's time to ${phase.next}!",
         phase.end,
-      );
-      if (generation != _generation) return;
+      ));
     }
+    await Future.wait(pending);
   }
 
   Future<void> _schedule(
