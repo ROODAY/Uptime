@@ -48,9 +48,19 @@ void main() {
       expect(settings['requestAlertPermission'], isFalse);
       expect(settings['requestSoundPermission'], isFalse);
       expect(settings['requestBadgePermission'], isFalse);
-      for (final category in settings['notificationCategories']) {
+      final categories = settings['notificationCategories'] as List;
+      expect(categories.map((c) => c['identifier']), [
+        'warning-min',
+        'warning-sec',
+      ]);
+      for (final category in categories) {
         final actions = category['actions'] as List;
         expect(actions.map((a) => a['identifier']), ['delay5', 'delay10']);
+        final unit = category['identifier'] == 'warning-sec' ? 'sec' : 'min';
+        expect(actions.map((a) => a['title']), [
+          'Delay 5 $unit',
+          'Delay 10 $unit',
+        ]);
       }
       await reminders.requestPermission();
       expect(calls.last.method, 'requestPermissions');
@@ -78,6 +88,12 @@ void main() {
     expect(reminders.isCurrentWarning(action), isTrue);
     await reminders.switchPhase('Stand');
     expect(calls.map((c) => c.method), ['show', 'cancel', 'cancel', 'show']);
+    // Clearing ID 1 matters even when there was no warning. Otherwise the
+    // next switch silently updates the old entry in Notification Center.
+    expect(calls.where((c) => c.method == 'cancel').map((c) => c.arguments), [
+      0,
+      1,
+    ]);
     expect(calls.last.arguments['id'], 1);
     expect(calls.last.arguments['body'], contains('Stand'));
     await tick(4);
