@@ -128,17 +128,105 @@ void main() {
 
     test('a failed init leaves it not ready and calls complete quietly',
         () async {
-      var delivered = false;
-      final r = Reminders(
-        initPlatform: () async => throw StateError('no plugin'),
-        deliver: (_, __, ___) async => delivered = true,
-      );
-      final waiting = r.replaceAll([reminder(1)]);
-      await r.init(onSnooze: (_, __) {}, onOpen: () {});
-      await waiting;
-      await r.replaceAll([reminder(2)]);
-      expect(r.isReady, isFalse);
-      expect(delivered, isFalse);
+      final printed = <String>[];
+      await runZoned(() async {
+        var delivered = false;
+        final r = Reminders(
+          initPlatform: () async => throw StateError('no plugin'),
+          deliver: (_, __, ___) async => delivered = true,
+        );
+        final waiting = r.replaceAll([reminder(1)]);
+        await r.init(onSnooze: (_, __) {}, onOpen: () {});
+        await waiting;
+        await r.replaceAll([reminder(2)]);
+        expect(r.isReady, isFalse);
+        expect(delivered, isFalse);
+      }, zoneSpecification: ZoneSpecification(
+          print: (self, parent, zone, line) => printed.add(line)));
+      expect(printed.any((l) => l.contains('no plugin')), isTrue);
+    });
+
+    test('a failed clear is retried by the next call', () async {
+      final printed = <String>[];
+      await runZoned(() async {
+        final seen = <bool>[];
+        var fail = true;
+        final r = Reminders(
+          initPlatform: () async {},
+          deliver: (plan, clearShown, isCurrent) async {
+            seen.add(clearShown);
+            if (fail) {
+              fail = false;
+              throw StateError('cancel failed');
+            }
+          },
+        );
+        await r.init(onSnooze: (_, __) {}, onOpen: () {});
+        await r.replaceAll([reminder(1)], clearShown: true);
+        await r.replaceAll([reminder(2)], clearShown: false);
+        await r.replaceAll([reminder(3)], clearShown: false);
+        expect(seen, [true, true, false]);
+      }, zoneSpecification: ZoneSpecification(
+          print: (self, parent, zone, line) => printed.add(line)));
+      expect(printed, isNotEmpty);
+    });
+  });
+
+  group('DueReminders', () {
+    final base = DateTime.utc(2026, 1, 1, 9);
+    Reminder at(int id, int seconds,
+            {ReminderKind kind = ReminderKind.phaseSwitch,
+            Duration? clearAfter = const Duration(minutes: 1)}) =>
+        Reminder(
+          id: id,
+          kind: kind,
+          at: base.add(Duration(seconds: seconds)),
+          phase: Phase.sit,
+          clearAfter: clearAfter,
+          useSeconds: false,
+        );
+    DateTime t(int seconds) => base.add(Duration(seconds: seconds));
+
+    test('nothing due yet', () {
+      final d = DueReminders([at(1, 10)]);
+      expect(d.takeDue(t(5)), isNull);
+      expect(d.untilNext(t(5)), const Duration(seconds: 5));
+    });
+
+    test('one due, returned once', () {
+      final d = DueReminders([at(1, 10), at(2, 100)]);
+      expect(d.takeDue(t(10))!.id, 1);
+      expect(d.takeDue(t(11)), isNull);
+      expect(d.untilNext(t(11)), const Duration(seconds: 89));
+    });
+
+    test('after a sleep only the latest due one is returned', () {
+      final d = DueReminders([at(1, 10), at(2, 20), at(3, 30), at(4, 500)]);
+      expect(d.takeDue(t(40))!.id, 3);
+      expect(d.takeDue(t(41)), isNull);
+      expect(d.untilNext(t(41)), const Duration(seconds: 459));
+    });
+
+    test('stale ones are dropped', () {
+      final d = DueReminders([at(1, 10), at(2, 20)]);
+      expect(d.takeDue(t(500)), isNull);
+      expect(d.isEmpty, isTrue);
+    });
+
+    test('stopped is never stale', () {
+      final d = DueReminders([
+        at(1, 10),
+        at(2, 20, kind: ReminderKind.stopped, clearAfter: null),
+      ]);
+      expect(d.takeDue(t(100000))!.id, 2);
+    });
+
+    test('a stopped alert beats stale ones before it', () {
+      final d = DueReminders([
+        at(2, 20, kind: ReminderKind.stopped, clearAfter: null),
+        at(1, 10),
+      ]);
+      expect(d.takeDue(t(100000))!.kind, ReminderKind.stopped);
     });
   });
 }

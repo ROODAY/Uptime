@@ -51,6 +51,39 @@ class LatestOnly {
   }
 }
 
+/// Which of a plan's reminders to show now, judged against the wall clock so
+/// a sleeping PC doesn't release a burst of old alerts. Pure: no plugin, no
+/// timers.
+class DueReminders {
+  DueReminders(List<Reminder> plan)
+      : _pending = ([...plan]..sort((a, b) => a.at.compareTo(b.at)));
+
+  final List<Reminder> _pending;
+
+  bool get isEmpty => _pending.isEmpty;
+
+  /// Removes every reminder due at [now] and returns the latest one that is
+  /// not stale, if any. A reminder is stale once `at + clearAfter` has
+  /// passed; `stopped` has no clearAfter, so it never is.
+  Reminder? takeDue(DateTime now) {
+    Reminder? latest;
+    while (_pending.isNotEmpty && !_pending.first.at.isAfter(now)) {
+      final r = _pending.removeAt(0);
+      final clearAfter = r.clearAfter;
+      if (clearAfter != null && !r.at.add(clearAfter).isAfter(now)) continue;
+      latest = r;
+    }
+    return latest;
+  }
+
+  /// Time until the next reminder is due, or null if none are left.
+  Duration? untilNext(DateTime now) {
+    if (_pending.isEmpty) return null;
+    final wait = _pending.first.at.difference(now);
+    return wait.isNegative ? Duration.zero : wait;
+  }
+}
+
 /// The plugin only calls this from a background isolate for actions that
 /// don't open the app. Ours all do, so there is nothing to handle there.
 @pragma('vm:entry-point')
@@ -81,7 +114,10 @@ class Reminders implements ReminderSink {
       FlutterLocalNotificationsPlugin();
   final LatestOnly _queue = LatestOnly();
   final Completer<void> _initDone = Completer<void>();
-  final List<Timer> _timers = [];
+  DueReminders _due = DueReminders(const []);
+  Timer? _timer;
+  // Bumped by each desktop plan, so a timer or alert of an older plan stops.
+  int _generation = 0;
   bool _initStarted = false;
   bool _ready = false;
   // Set by every call that asked to clear shown alerts, and cleared once a
@@ -179,12 +215,16 @@ class Reminders implements ReminderSink {
     }
     if (_isAndroid) {
       // A tap that started the app arrives here, not through the callback.
-      final launch = await _plugin.getNotificationAppLaunchDetails();
-      final response = launch?.notificationResponse;
-      if (launch != null &&
-          launch.didNotificationLaunchApp &&
-          response != null) {
-        _onResponse(response);
+      try {
+        final launch = await _plugin.getNotificationAppLaunchDetails();
+        final response = launch?.notificationResponse;
+        if (launch != null &&
+            launch.didNotificationLaunchApp &&
+            response != null) {
+          _onResponse(response);
+        }
+      } catch (e) {
+        _log('read launch details', e);
       }
     }
   }
@@ -212,6 +252,8 @@ class Reminders implements ReminderSink {
         final deliver = _deliverOverride ?? _deliver;
         await deliver(reminders, clear, isCurrent);
       } catch (e) {
+        // The clear may not have happened; leave it for the next job.
+        if (clear) _clearPending = true;
         _log('update reminders', e);
       }
     });
@@ -244,7 +286,7 @@ class Reminders implements ReminderSink {
       if (!isCurrent()) return;
       try {
         await _plugin.zonedSchedule(
-          r.id,
+          _androidId(r),
           r.title,
           r.body,
           tz.TZDateTime.from(r.at, tz.UTC),
@@ -256,6 +298,11 @@ class Reminders implements ReminderSink {
       }
     }
   }
+
+  /// Warnings get their own range so a renumbered one can't replace a
+  /// visible switch alert.
+  int _androidId(Reminder r) =>
+      r.kind == ReminderKind.warning ? 1000 + r.id : r.id;
 
   AndroidNotificationDetails _androidDetails(Reminder r) {
     final isWarning = r.kind == ReminderKind.warning;
@@ -289,27 +336,59 @@ class Reminders implements ReminderSink {
   }
 
   Future<void> _deliverDesktop(List<Reminder> plan, bool clearShown) async {
-    for (final t in _timers) {
-      t.cancel();
+    final generation = ++_generation;
+    _timer?.cancel();
+    _timer = null;
+    _due = DueReminders(plan);
+    Object? clearError;
+    if (clearShown) {
+      try {
+        await _plugin.cancelAll();
+      } catch (e) {
+        clearError = e;
+      }
     }
-    _timers.clear();
-    if (clearShown) await _plugin.cancelAll();
-    final now = DateTime.now();
-    for (final r in plan) {
-      var wait = r.at.difference(now);
-      if (wait.isNegative) wait = Duration.zero;
-      _timers.add(Timer(wait, () => _showDesktop(r)));
-    }
+    // Keep the reminders even if clearing failed.
+    if (generation == _generation) _arm(generation);
+    if (clearError != null) throw clearError;
   }
 
-  Future<void> _showDesktop(Reminder r) async {
+  /// Wakes at the next due time, but at least every 15 seconds, so a clock
+  /// jump after sleep is noticed.
+  void _arm(int generation) {
+    _timer?.cancel();
+    _timer = null;
+    final wait = _due.untilNext(DateTime.now());
+    if (wait == null) return;
+    const longest = Duration(seconds: 15);
+    _timer = Timer(wait > longest ? longest : wait, () async {
+      if (generation != _generation) return;
+      final r = _due.takeDue(DateTime.now());
+      if (r != null) await _showDesktop(r, generation);
+      if (generation == _generation) _arm(generation);
+    });
+  }
+
+  Future<void> _showDesktop(Reminder r, int generation) async {
     try {
+      if (r.kind != ReminderKind.warning) {
+        // The warning no longer applies once the phase has switched. Windows
+        // can't cancel one by id without package identity, so clear all.
+        try {
+          if (Platform.isWindows) {
+            await _plugin.cancelAll();
+          } else {
+            await _plugin.cancel(_warningId);
+          }
+        } catch (e) {
+          _log('cancel the warning', e);
+        }
+      }
+      if (generation != _generation) return;
       if (r.kind == ReminderKind.warning) {
         await _plugin.show(
             _warningId, r.title, r.body, _desktopWarningDetails(r));
       } else {
-        // The warning no longer applies once the phase has switched.
-        await _plugin.cancel(_warningId);
         await _plugin.show(
           _switchId,
           r.title,
