@@ -107,7 +107,8 @@ out which phase it should be in, however many phases have passed.
 - Windows and Linux: the running app still shows them from in-process timers.
 - A phase that is no longer than the warning time gets no warning. Today it warns
   the moment the phase starts. **(call)**
-- A warning disappears by itself once its phase has ended. **(call)**
+- A warning disappears by itself once its phase has ended, and a switch alert once
+  the next one is due, so missed alerts don't pile up. **(call)**
 - Snoozing from a warning applies exactly once, including when the tap launches
   the app. If that phase has already ended, the tap just opens the app. **(call)**
 - If exact alarms aren't allowed, reminders are still scheduled and may be late.
@@ -116,8 +117,13 @@ out which phase it should be in, however many phases have passed.
 **Forgotten timers.** A session runs for up to 8 hours after the last control was
 used, then stops with one final "Uptime has stopped" notification. Opening the app
 doesn't count as using a control. This also bounds how many reminders are
-scheduled. With the shortest settings (5 minute sit and stand) it is about 200
-alarms; the plan should enforce a limit safely under 500. **(call)**
+scheduled: about 240 alarms in the densest normal case (sit 5, stand 5, walk 2
+every cycle, 1 minute warning). Enforce a limit safely under 500 regardless, since
+the debug-only "Use Seconds" option would go far beyond it. **(call)**
+
+A paused session doesn't expire. It has no reminders to silence, so it waits,
+however long, until it is resumed or stopped. The 8 hours restart on resume.
+**(call)**
 
 **Phone restart and app update.** Remaining reminders are restored. The plugin's
 own boot receiver (`ScheduledNotificationBootReceiver`, not currently registered)
@@ -129,6 +135,11 @@ Paused sessions stay paused.
 screen if there is none or it has expired. On Windows and Linux, reopening after
 quitting does the same, without alerts for phases missed while closed. **(call)**
 
+**Two copies on Windows or Linux.** Nothing stops a second copy being opened today.
+Only the first copy may restore, save or change the saved session. A second copy
+works as an independent timer that isn't saved. Making the app single-instance is
+out of scope. **(call)**
+
 **Saved settings.** Sit, stand and walk lengths, walk on/off and frequency, start
 phase, warning on/off and time, and keep-screen-on. Developer options aren't saved.
 **(call)** If walk is off, a saved start phase of Walk falls back to Sit, because
@@ -139,7 +150,9 @@ the dropdown doesn't offer Walk then. Unreadable saved data is treated as absent
 - "What happens when a phase ends" is one replaceable rule. Release 2 adds staying
   in the phase and counting over until the user confirms. Don't build it now.
 - The timer must be usable without any screen, so a reminder button or widget can
-  drive it. Changes from two places must not overwrite each other.
+  drive it, with one place that writes the session. Release 2 will also change it
+  from a background isolate, so keep storage replaceable. Safe writes across
+  isolates are release 2's job, not this one's.
 
 **Lag check.** Using a throwaway build, measure the time from tapping a reminder
 button with the app killed to Dart handling it. Record the result for release 2.
