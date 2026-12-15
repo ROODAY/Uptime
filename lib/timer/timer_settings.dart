@@ -88,13 +88,13 @@ class TimerSettings {
         'useSeconds': useSeconds,
       };
 
-  /// Missing or mistyped fields fall back to the defaults. A Walk start phase
+  /// Missing, mistyped or below-1 numbers fall back to the defaults. A Walk start phase
   /// becomes Sit when walk is off.
   factory TimerSettings.fromJson(Map<String, Object?> json) {
     const d = TimerSettings();
     int intOf(String key, int fallback) {
       final v = json[key];
-      return v is int ? v : fallback;
+      return v is int && v >= 1 ? v : fallback;
     }
 
     bool boolOf(String key, bool fallback) {

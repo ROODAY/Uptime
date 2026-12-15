@@ -181,15 +181,17 @@ class TimerSession {
     }
     final phase = Phase.values.where((p) => p.name == phaseName);
     if (phase.isEmpty) throw const FormatException('phase missing or unknown');
-    if (cycles is! int) throw const FormatException('walkCycles not an int');
+    if (cycles is! int || cycles < 0) {
+      throw const FormatException('walkCycles not a non-negative int');
+    }
     if (control is! String) {
       throw const FormatException('lastControlAt not a string');
     }
     if (ends != null && ends is! String) {
       throw const FormatException('phaseEndsAt not a string');
     }
-    if (paused != null && paused is! int) {
-      throw const FormatException('pausedRemainingMs not an int');
+    if (paused != null && (paused is! int || paused < 0)) {
+      throw const FormatException('pausedRemainingMs not a non-negative int');
     }
     if ((ends == null) == (paused == null)) {
       throw const FormatException(

@@ -134,4 +134,34 @@ void main() {
     final s = TimerSettings.fromJson({'startPhase': 'walk', 'walkEnabled': false});
     expect(s.startPhase, Phase.sit);
   });
+
+  test('settings JSON values below 1 use the defaults', () {
+    final s = TimerSettings.fromJson({
+      'sitMinutes': 0,
+      'standMinutes': -3,
+      'walkMinutes': 0,
+      'walkFrequency': 0,
+      'warningTime': -1,
+    });
+    expect(s.sitMinutes, 30);
+    expect(s.standMinutes, 30);
+    expect(s.walkMinutes, 5);
+    expect(s.walkFrequency, 2);
+    expect(s.warningTime, 5);
+  });
+
+  test('a loaded session with zero-length phases still resolves', () {
+    final json = fresh().toJson();
+    json['settings'] = {'sitMinutes': 0, 'standMinutes': 0};
+    final loaded = TimerSession.fromJson(json);
+    expect(loaded.settings.sitMinutes, 30);
+    expect(loaded.at(m(95)), isNotNull);
+  }, timeout: const Timeout(Duration(seconds: 5)));
+
+  test('negative walkCycles or pausedRemainingMs is rejected', () {
+    final running = fresh().toJson()..['walkCycles'] = -1;
+    expect(() => TimerSession.fromJson(running), throwsFormatException);
+    final paused = fresh().pause(m(1)).toJson()..['pausedRemainingMs'] = -1;
+    expect(() => TimerSession.fromJson(paused), throwsFormatException);
+  });
 }
