@@ -12,6 +12,8 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'desktop_tray.dart';
+import 'ios_notifications.dart';
+import 'ios_timer_state.dart';
 import 'macos_notifications.dart';
 
 const String _themeModeKey = 'theme_mode';
@@ -118,6 +120,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   bool keepScreenOn = false;
   bool _notificationsInitialized = false;
   MacOSReminders? _macOSReminders;
+  IOSReminders? _iosReminders;
   late final Future<void> _notificationSetup;
   DateTime? _phaseStartTime; // Track when current phase started
   int _phaseDurationSeconds = 0; // Total duration of current phase
@@ -135,6 +138,8 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     if (state == AppLifecycleState.resumed && isRunning && !isPaused) {
       // App came back to foreground - recalculate remaining time
       _syncTimerWithReality();
+      // Also picks up permission granted in Settings while away.
+      _syncIOSReminders();
     }
   }
   
@@ -146,6 +151,10 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     final newRemaining = _phaseDurationSeconds - elapsed;
     
     if (newRemaining <= 0) {
+      if (Platform.isIOS) {
+        _catchUpIOS();
+        return;
+      }
       // Phase should have completed - trigger it
       _onPhaseComplete();
     } else {
@@ -162,7 +171,9 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     super.didChangeDependencies();
     if (!_didRequestPermissions) {
       _didRequestPermissions = true;
-      if (!Platform.isMacOS) _requestNotificationPermission();
+      if (!Platform.isMacOS && !Platform.isIOS) {
+        _requestNotificationPermission();
+      }
     }
   }
 
@@ -283,19 +294,26 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
         _notificationsInitialized = true;
         // macOS can leave the prompt pending indefinitely. Never block Start.
         unawaited(_macOSReminders!.requestPermission());
-      } else {
-        // Fallback for other platforms (iOS)
-        const InitializationSettings initializationSettings =
-            InitializationSettings();
-        final bool? initialized = await flutterLocalNotificationsPlugin!.initialize(
-          initializationSettings,
+      } else if (Platform.isIOS) {
+        // Restore first, so a Delay tap that relaunched the app has a timer.
+        await _restoreIOSTimer();
+        // As on macOS, the plugin returns false when it isn't asked to prompt.
+        await flutterLocalNotificationsPlugin!.initialize(
+          iOSSettings,
           onDidReceiveNotificationResponse: _onNotificationResponse,
-          onDidReceiveBackgroundNotificationResponse: notificationTapBackground,
         );
-        _notificationsInitialized = initialized ?? false;
-        if (kDebugMode) {
-          print('[DEBUG] Notifications initialized for other platform: ${initialized ?? false}');
+        final launch = await flutterLocalNotificationsPlugin!
+            .getNotificationAppLaunchDetails();
+        // Rebuild the schedule left by the previous launch.
+        await flutterLocalNotificationsPlugin!.cancelAll();
+        _iosReminders = IOSReminders(flutterLocalNotificationsPlugin!);
+        _notificationsInitialized = true;
+        final response = launch?.notificationResponse;
+        if (launch?.didNotificationLaunchApp == true && response != null) {
+          _onNotificationResponse(response);
         }
+        _syncIOSReminders();
+        unawaited(_iosReminders!.requestPermission());
       }
     } catch (e, stackTrace) {
       print('[ERROR] Failed to initialize notifications: $e');
@@ -312,6 +330,15 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
         return;
       }
     }
+    if (Platform.isIOS && (action == 'delay5' || action == 'delay10')) {
+      if (!isRunning || isPaused) return;
+      // The app may have been suspended: catch up before checking the phase.
+      _syncTimerWithReality();
+      final phaseEnd = _phaseStartTime!.add(
+        Duration(seconds: _phaseDurationSeconds),
+      );
+      if (!isWarningFor(response, phaseEnd)) return;
+    }
     if (action == 'delay5') {
       _addTimeToCurrentPhase(5 * (useSeconds ? 1 : 60));
     } else if (action == 'delay10') {
@@ -323,16 +350,21 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   }
 
   Future<bool> _requestNotificationPermission() async {
-    if (Platform.isMacOS) {
+    if (Platform.isMacOS || Platform.isIOS) {
       await _notificationSetup;
       try {
-        if (await _macOSReminders?.hasPermission() == true) return true;
+        final allowed = Platform.isIOS
+            ? await _iosReminders?.hasPermission()
+            : await _macOSReminders?.hasPermission();
+        if (allowed == true) return true;
       } catch (error) {
-        debugPrint('Cannot check macOS notification permissions: $error');
+        debugPrint('Cannot check notification permissions: $error');
       }
       if (mounted) {
         final message = _notificationsInitialized
-            ? 'Enable Uptime in System Settings → Notifications for reminders.'
+            ? Platform.isIOS
+                ? 'Enable notifications for Uptime in Settings for reminders.'
+                : 'Enable Uptime in System Settings → Notifications for reminders.'
             : 'Could not initialize notifications.';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(message)),
@@ -710,6 +742,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     });
     _runTimer();
     _checkMacOSWarning();
+    _syncIOSReminders();
     _scheduleWarningNotification();
     _schedulePhaseSwitchNotification(_getNextPhase(), _remainingSeconds);
   }
@@ -737,12 +770,134 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     }
   }
 
+  void _saveIOSTimer() {
+    if (!Platform.isIOS) return;
+    final saving = isRunning
+        ? IOSTimerState(
+            phase: currentPhase,
+            phaseStart: _phaseStartTime!,
+            durationSeconds: _phaseDurationSeconds,
+            remainingSeconds: _remainingSeconds,
+            paused: isPaused,
+            walkCycles: _walkCycleCounter,
+            settings: {
+              'sitMinutes': sitMinutes,
+              'standMinutes': standMinutes,
+              'walkEnabled': walkEnabled,
+              'walkMinutes': walkMinutes,
+              'walkFrequency': walkFrequency,
+              'startPhase': startPhase,
+              'useSeconds': useSeconds,
+              'warningEnabled': warningEnabled,
+              'warningTime': warningTime,
+              'keepScreenOn': keepScreenOn,
+            },
+          ).save()
+        : IOSTimerState.clear();
+    saving.catchError((Object error) {
+      debugPrint('[ERROR] Failed to save timer: $error');
+    });
+  }
+
+  Future<void> _restoreIOSTimer() async {
+    try {
+      final saved = await IOSTimerState.load();
+      if (saved == null || !mounted || isRunning) return;
+      final settings = saved.settings;
+      setState(() {
+        sitMinutes = settings['sitMinutes'] as int;
+        standMinutes = settings['standMinutes'] as int;
+        walkEnabled = settings['walkEnabled'] as bool;
+        walkMinutes = settings['walkMinutes'] as int;
+        walkFrequency = settings['walkFrequency'] as int;
+        startPhase = settings['startPhase'] as String;
+        useSeconds = settings['useSeconds'] as bool;
+        warningEnabled = settings['warningEnabled'] as bool;
+        warningTime = settings['warningTime'] as int;
+        keepScreenOn = settings['keepScreenOn'] as bool;
+        currentPhase = saved.phase;
+        _phaseStartTime = saved.phaseStart;
+        _phaseDurationSeconds = saved.durationSeconds;
+        _remainingSeconds = saved.remainingSeconds;
+        _walkCycleCounter = saved.walkCycles;
+      });
+      // Every scheduled reminder has passed, so treat the timer as abandoned.
+      if (!saved.paused &&
+          !DateTime.now().isBefore(_planIOSPhases().last.end)) {
+        await IOSTimerState.clear();
+        if (!mounted) return;
+        setState(() {
+          currentPhase = startPhase;
+          _remainingSeconds = 0;
+        });
+        return;
+      }
+      setState(() {
+        isRunning = true;
+        isPaused = saved.paused;
+      });
+      if (!isPaused) _syncTimerWithReality();
+      _runTimer();
+      if (keepScreenOn && !isPaused) await _setWakelock(true);
+    } catch (error) {
+      debugPrint('[ERROR] Failed to restore timer: $error');
+    }
+  }
+
+  List<PlannedPhase> _planIOSPhases() {
+    final multiplier = useSeconds ? 1 : 60;
+    return planPhases(
+      phase: currentPhase,
+      start: _phaseStartTime!,
+      durationSeconds: _phaseDurationSeconds,
+      walkCycles: _walkCycleCounter,
+      walkEnabled: walkEnabled,
+      walkFrequency: walkFrequency,
+      secondsFor: (phase) =>
+          multiplier *
+          switch (phase) {
+            'Sit' => sitMinutes,
+            'Stand' => standMinutes,
+            _ => walkMinutes,
+          },
+    );
+  }
+
+  void _syncIOSReminders() {
+    _saveIOSTimer();
+    if (_iosReminders == null || !isRunning || isPaused) return;
+    final multiplier = useSeconds ? 1 : 60;
+    _iosReminders!.sync(
+      _planIOSPhases(),
+      warningSeconds: warningEnabled ? warningTime * multiplier : null,
+      useSeconds: useSeconds,
+    );
+  }
+
+  /// Advance through every phase that ended while iOS had the app suspended,
+  /// so the countdown matches the reminders already shown.
+  void _catchUpIOS() {
+    final now = DateTime.now();
+    setState(() {
+      var end = _phaseStartTime!.add(Duration(seconds: _phaseDurationSeconds));
+      while (!now.isBefore(end)) {
+        _iosReminders?.phaseCompleted();
+        _proceedToNextPhase();
+        _phaseStartTime = end;
+        end = end.add(Duration(seconds: _phaseDurationSeconds));
+      }
+      _remainingSeconds =
+          _phaseDurationSeconds - now.difference(_phaseStartTime!).inSeconds;
+    });
+    _syncIOSReminders();
+  }
+
   void _runTimer() {
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!isPaused && isRunning) {
-        if (Platform.isMacOS) {
-          // Switch at zero, even if macOS coalesced background timer ticks.
+        if (Platform.isMacOS || Platform.isIOS) {
+          // Switch at zero, even if background timer ticks were coalesced.
           _syncTimerWithReality();
           return;
         }
@@ -869,9 +1024,9 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     setState(() {
       _remainingSeconds += seconds;
       _phaseDurationSeconds += seconds;
-      // On macOS the duration already includes the delay. Moving the start
-      // time as well would double it when the window regains focus.
-      if (!Platform.isMacOS && _phaseStartTime != null) {
+      // On Apple platforms the duration already includes the delay. Moving the
+      // start time as well would double it when the window regains focus.
+      if (!Platform.isMacOS && !Platform.isIOS && _phaseStartTime != null) {
         _phaseStartTime = _phaseStartTime!.subtract(Duration(seconds: seconds));
       }
     });
@@ -879,13 +1034,14 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     _cancelAllNotifications();
     if (isRunning) {
       _checkMacOSWarning();
+      _syncIOSReminders();
       _scheduleWarningNotification();
       _schedulePhaseSwitchNotification(_getNextPhase(), _remainingSeconds);
     }
   }
 
   void _skipCurrentPhase() {
-    if (Platform.isMacOS) _cancelAllNotifications();
+    if (Platform.isMacOS || Platform.isIOS) _cancelAllNotifications();
     _timer?.cancel();
     setState(() {
       _proceedToNextPhase();
@@ -893,6 +1049,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     if (isRunning) {
       _runTimer();
       _checkMacOSWarning();
+      _syncIOSReminders();
     }
   }
 
@@ -923,6 +1080,9 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     setState(() {
       isPaused = true;
     });
+    // iOS would otherwise deliver the scheduled reminders during the pause.
+    if (Platform.isIOS) _cancelAllNotifications();
+    _saveIOSTimer();
     // Optionally disable wake lock when paused to save battery
     if (keepScreenOn) {
       await _setWakelock(false);
@@ -930,7 +1090,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   }
 
   void _resumeTimer() async {
-    if (Platform.isMacOS) {
+    if (Platform.isMacOS || Platform.isIOS) {
       // Exclude paused time when the app next syncs with the wall clock.
       _phaseStartTime = DateTime.now().subtract(
         Duration(seconds: _phaseDurationSeconds - _remainingSeconds),
@@ -942,6 +1102,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
       isPaused = false;
     });
     _checkMacOSWarning();
+    _syncIOSReminders();
     // Re-enable wake lock when resuming if it was enabled
     if (keepScreenOn) {
       await _setWakelock(true);
@@ -959,17 +1120,22 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
       currentPhase = startPhase;
       _remainingSeconds = 0;
     });
+    _saveIOSTimer();
   }
 
   void _cancelAllNotifications() {
     _macOSReminders?.reset();
+    _iosReminders?.reset();
     _windowsWarningTimer?.cancel();
     _windowsPhaseSwitchTimer?.cancel();
     flutterLocalNotificationsPlugin?.cancelAll();
   }
 
   Future<void> _testNotification() async {
-    if (Platform.isMacOS && !await _requestNotificationPermission()) return;
+    if ((Platform.isMacOS || Platform.isIOS) &&
+        !await _requestNotificationPermission()) {
+      return;
+    }
     if (!mounted) return;
     // Wait for initialization to complete if it's still in progress
     if (!_notificationsInitialized) {
@@ -1019,7 +1185,10 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
           'If you see this, notifications are working!',
           NotificationDetails(android: notificationDetails),
         );
-    } else if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+    } else if (Platform.isWindows ||
+        Platform.isLinux ||
+        Platform.isMacOS ||
+        Platform.isIOS) {
       // Otherwise macOS can silently update the previous test in history.
       if (Platform.isMacOS) await flutterLocalNotificationsPlugin!.cancel(999);
       const WindowsNotificationDetails windowsNotificationDetails =
@@ -1032,6 +1201,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
           windows: windowsNotificationDetails,
           linux: LinuxNotificationDetails(),
           macOS: DarwinNotificationDetails(),
+          iOS: DarwinNotificationDetails(),
         ),
       );
     }
