@@ -31,6 +31,8 @@ jobs:
       - name: Analyze
         run: flutter analyze --no-fatal-infos
 
+      - run: flutter test
+
       # Debug-signed: no secrets are available to pull requests from forks.
       - name: Build APK
         run: flutter build apk --debug --target-platform android-arm64
