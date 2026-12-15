@@ -5,6 +5,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'instance_lock.dart';
+
 const String _closeToTrayKey = 'close_to_tray';
 
 /// "Close to system tray" for Windows and Linux.
@@ -44,7 +46,7 @@ class DesktopTray with TrayListener, WindowListener {
     } else {
       await _destroyTray();
     }
-    if (save) {
+    if (save && InstanceLock.isPrimary) {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_closeToTrayKey, enabled);
     }
