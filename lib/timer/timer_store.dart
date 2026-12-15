@@ -57,30 +57,42 @@ TimerSession? _decodeSession(Object? raw) {
 class PrefsTimerStore implements TimerStore {
   @override
   Future<TimerSettings> loadSettings() async {
-    final prefs = await SharedPreferences.getInstance();
-    return _decodeSettings(prefs.get(_settingsKey));
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return _decodeSettings(prefs.get(_settingsKey));
+    } catch (e) {
+      // ignore: avoid_print
+      print('[ERROR] Failed to load timer settings: $e');
+      return const TimerSettings();
+    }
   }
 
   @override
   Future<TimerSession?> loadSession() async {
-    final prefs = await SharedPreferences.getInstance();
-    return _decodeSession(prefs.get(_sessionKey));
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return _decodeSession(prefs.get(_sessionKey));
+    } catch (e) {
+      // ignore: avoid_print
+      print('[ERROR] Failed to load timer session: $e');
+      return null;
+    }
   }
 
   @override
   Future<void> saveSettings(TimerSettings settings) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_settingsKey, _encodeSettings(settings));
+    final ok = await prefs.setString(_settingsKey, _encodeSettings(settings));
+    if (!ok) throw Exception('setString returned false');
   }
 
   @override
   Future<void> saveSession(TimerSession? session) async {
     final prefs = await SharedPreferences.getInstance();
-    if (session == null) {
-      await prefs.remove(_sessionKey);
-    } else {
-      await prefs.setString(_sessionKey, _encodeSession(session));
-    }
+    final ok = session == null
+        ? await prefs.remove(_sessionKey)
+        : await prefs.setString(_sessionKey, _encodeSession(session));
+    if (!ok) throw Exception('preferences write returned false');
   }
 }
 

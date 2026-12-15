@@ -12,9 +12,10 @@ abstract class ReminderSink {
   Future<void> replaceAll(List<Reminder> reminders, {bool clearShown = true});
 }
 
-/// The only writer of the session. State changes are synchronous; saves and
-/// reminder updates are queued in order and see the state as it was when the
-/// change was made.
+/// The only writer of the session. State changes are synchronous. Saves run
+/// in order on their own queue. Each reminder update starts once its own save
+/// has finished, without waiting for earlier updates, so a slow or stuck sink
+/// call never holds up later saves and the latest call wins.
 class TimerController extends ChangeNotifier {
   TimerController({
     required TimerStore store,
@@ -31,7 +32,8 @@ class TimerController extends ChangeNotifier {
   TimerSettings _settings = const TimerSettings();
   TimerSession? _session;
   Timer? _ticker;
-  Future<void> _queue = Future.value();
+  Future<void> _saveQueue = Future.value();
+  final Set<Future<void>> _sinkCalls = {};
   bool _disposed = false;
 
   TimerSettings get settings => _settings;
@@ -42,19 +44,40 @@ class TimerController extends ChangeNotifier {
   Duration get remaining => session?.remaining(_clock()) ?? Duration.zero;
 
   /// Completes when pending saves and reminder updates have finished.
-  Future<void> get idle => _queue;
+  Future<void> get idle async {
+    await _saveQueue;
+    await Future.wait(_sinkCalls.toList());
+  }
 
   Future<void> load() async {
-    _settings = await _store.loadSettings();
-    final stored = await _store.loadSession();
+    TimerSettings settings;
+    try {
+      settings = await _store.loadSettings();
+    } catch (e) {
+      _logError('load settings', e);
+      settings = const TimerSettings();
+    }
+    TimerSession? stored;
+    try {
+      stored = await _store.loadSession();
+    } catch (e) {
+      _logError('load session', e);
+    }
+    if (_disposed) return;
+    _settings = settings;
     final now = _clock();
     final current = stored?.at(now);
-    if (stored != null && current == null) {
-      _enqueue('clear expired session', () => _store.saveSession(null));
-    }
     // Catching up is not a control: lastControlAt, and so expiry, is kept.
     _session = current;
-    rescheduleReminders();
+    if (stored != null && current == null) {
+      // Expired: no sink call, so a late final alert survives.
+      _save('clear expired session', () => _store.saveSession(null));
+    } else if (current == null) {
+      // Nothing stored: clear any alarms orphaned by a crash.
+      _replaceReminders(const [], clearShown: false);
+    } else {
+      rescheduleReminders();
+    }
     _syncTicker();
     notifyListeners();
   }
@@ -73,7 +96,7 @@ class TimerController extends ChangeNotifier {
       next = next.copyWith(startPhase: Phase.sit);
     }
     _settings = next;
-    _enqueue('save settings', () => _store.saveSettings(next));
+    _save('save settings', () => _store.saveSettings(next));
     notifyListeners();
   }
 
@@ -85,8 +108,8 @@ class TimerController extends ChangeNotifier {
 
   void stop() {
     _session = null;
-    _enqueue('save session', () => _store.saveSession(null));
-    _replaceReminders(const []);
+    final saved = _save('save session', () => _store.saveSession(null));
+    _replaceReminders(const [], after: saved);
     _syncTicker();
     notifyListeners();
   }
@@ -143,33 +166,46 @@ class TimerController extends ChangeNotifier {
     final current = stored.at(now);
     _session = current;
     if (current == null) {
-      _enqueue('save session', () => _store.saveSession(null));
+      _save('save session', () => _store.saveSession(null));
     }
     return current;
   }
 
   void _controlled(DateTime now) {
     final s = _session!;
-    _enqueue('save session', () => _store.saveSession(s));
-    _replaceReminders(planReminders(s, now));
+    final saved = _save('save session', () => _store.saveSession(s));
+    _replaceReminders(planReminders(s, now), after: saved);
     _syncTicker();
     notifyListeners();
   }
 
-  void _replaceReminders(List<Reminder> plan, {bool clearShown = true}) {
-    _enqueue('update reminders',
-        () => _reminders.replaceAll(plan, clearShown: clearShown));
+  /// Runs once [after] (default: every save so far) has finished.
+  void _replaceReminders(List<Reminder> plan,
+      {bool clearShown = true, Future<void>? after}) {
+    final call = (after ?? _saveQueue).then((_) => _guard(
+        'update reminders',
+        () => _reminders.replaceAll(plan, clearShown: clearShown)));
+    _sinkCalls.add(call);
+    call.whenComplete(() => _sinkCalls.remove(call));
   }
 
-  void _enqueue(String what, Future<void> Function() job) {
-    _queue = _queue.then((_) async {
-      try {
-        await job();
-      } catch (e) {
-        // ignore: avoid_print
-        print('[ERROR] Failed to $what: $e');
-      }
-    });
+  Future<void> _save(String what, Future<void> Function() job) {
+    final saved = _saveQueue.then((_) => _guard(what, job));
+    _saveQueue = saved;
+    return saved;
+  }
+
+  Future<void> _guard(String what, Future<void> Function() job) async {
+    try {
+      await job();
+    } catch (e) {
+      _logError(what, e);
+    }
+  }
+
+  void _logError(String what, Object e) {
+    // ignore: avoid_print
+    print('[ERROR] Failed to $what: $e');
   }
 
   void _syncTicker() {

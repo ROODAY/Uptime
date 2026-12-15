@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:Uptime/timer/reminder_plan.dart';
 import 'package:Uptime/timer/timer_controller.dart';
 import 'package:Uptime/timer/timer_session.dart';
@@ -23,6 +25,26 @@ class FakeSink implements ReminderSink {
       {bool clearShown = true}) async {
     calls.add(Call(reminders, clearShown));
     if (fail) throw Exception('sink failed');
+  }
+}
+
+class ThrowingLoadStore extends MemoryTimerStore {
+  @override
+  Future<TimerSettings> loadSettings() async => throw Exception('bad file');
+
+  @override
+  Future<TimerSession?> loadSession() async => throw Exception('bad file');
+}
+
+class BlockedSink implements ReminderSink {
+  final calls = <Call>[];
+  final gate = Completer<void>();
+
+  @override
+  Future<void> replaceAll(List<Reminder> reminders,
+      {bool clearShown = true}) {
+    calls.add(Call(reminders, clearShown));
+    return calls.length == 1 ? gate.future : Future.value();
   }
 }
 
@@ -143,6 +165,51 @@ void main() {
     await c2.idle;
     expect(c2.session, isNull);
     expect(await store.loadSession(), isNull);
+    expect(sink.calls, isEmpty);
+  });
+
+  test('load with no stored session clears orphaned reminders', () async {
+    await c.load();
+    await c.idle;
+    expect(sink.calls.length, 1);
+    expect(sink.calls.single.reminders, isEmpty);
+    expect(sink.calls.single.clearShown, isFalse);
+  });
+
+  test('load survives stores whose loads throw', () async {
+    final c2 = make(ThrowingLoadStore());
+    addTearDown(c2.dispose);
+    await c2.load();
+    await c2.idle;
+    expect(c2.settings.sitMinutes, 30);
+    expect(c2.session, isNull);
+    expect(sink.calls.single.clearShown, isFalse);
+  });
+
+  test('load does nothing once disposed', () async {
+    final c2 = make();
+    final f = c2.load();
+    c2.dispose();
+    await f;
+    expect(sink.calls, isEmpty);
+  });
+
+  test('a blocked sink call does not hold up later saves or sink calls',
+      () async {
+    final blocked = BlockedSink();
+    final c2 = TimerController(
+        store: store, reminders: blocked, clock: () => now);
+    addTearDown(c2.dispose);
+    c2.start();
+    await pumpEventQueue();
+    expect(blocked.calls.length, 1);
+    c2.stop();
+    await pumpEventQueue();
+    expect(await store.loadSession(), isNull);
+    expect(blocked.calls.length, 2);
+    expect(blocked.calls.last.reminders, isEmpty);
+    blocked.gate.complete();
+    await c2.idle;
   });
 
   test('expires while open', () async {
@@ -255,7 +322,7 @@ void main() {
     c.updateSettings(const TimerSettings(sitMinutes: 5, standMinutes: 5));
     expect(c.remaining, before);
     await c.idle;
-    expect(sink.calls.length, 1);
+    expect(sink.calls.length, 2);
   });
 
   test('walk turned off moves a walk start phase to sit', () async {
@@ -294,6 +361,8 @@ void main() {
 
   test('rescheduleReminders without a session does nothing', () async {
     await c.load();
+    await c.idle;
+    sink.calls.clear();
     c.rescheduleReminders();
     await c.idle;
     expect(sink.calls, isEmpty);
@@ -309,7 +378,7 @@ void main() {
     c2.addTime(const Duration(minutes: 1));
     await c2.idle;
     expect(c2.session, isNotNull);
-    expect(sink.calls.length, 2);
+    expect(sink.calls.length, 3);
     c2.stop();
     await c2.idle;
     expect(c2.session, isNull);
