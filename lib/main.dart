@@ -176,7 +176,18 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
-    if (state == AppLifecycleState.resumed) controller.refresh();
+    if (state == AppLifecycleState.resumed) {
+      controller.refresh();
+      _replanIfPermissionsChanged();
+    }
+  }
+
+  /// Settings may have been changed while away. Replanning on every resume
+  /// would redo a dense plan for nothing.
+  Future<void> _replanIfPermissionsChanged() async {
+    if (await widget.reminders.permissionsChanged() && mounted) {
+      controller.rescheduleReminders();
+    }
   }
 
   @override
@@ -199,6 +210,16 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   }
 
   Future<bool> _requestNotificationPermission() async {
+    try {
+      return await _askForPermissions();
+    } catch (e) {
+      // For example another request is already pending: starting must work.
+      print('[ERROR] Failed to request notification permission: $e');
+      return false;
+    }
+  }
+
+  Future<bool> _askForPermissions() async {
     // Windows and Linux don't require notification permissions
     if (Platform.isWindows || Platform.isLinux) {
       return true;
@@ -229,6 +250,9 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
         }
         return false;
       }
+      // A session already running had its reminders dropped without
+      // permission: plan them again, without counting as a control.
+      controller.rescheduleReminders();
       // Request exact alarm permission (required for Android 12+)
       // Note: This might not be available on all devices, so we check first
       if (await Permission.scheduleExactAlarm.isDenied) {
@@ -253,10 +277,8 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
             );
           }
         }
+        if (alarmStatus.isGranted) controller.rescheduleReminders();
       }
-      // A session that was already running had its reminders skipped
-      // without permission: plan them again, without counting as a control.
-      controller.rescheduleReminders();
       return true;
     }
     return false;

@@ -92,17 +92,27 @@ void reminderTapBackground(NotificationResponse response) {}
 typedef ReminderDelivery = Future<void> Function(
     List<Reminder> plan, bool clearShown, bool Function() isCurrent);
 
+typedef PermissionState = ({bool notification, bool exactAlarm});
+
+/// Null where permissions play no part (everything but Android).
+typedef PermissionReader = Future<PermissionState?> Function();
+
 /// Delivers [Reminder]s: scheduled through the system on Android, by in-app
 /// timers on Windows and Linux. iOS and macOS get no reminders.
 class Reminders implements ReminderSink {
   Reminders({
     @visibleForTesting Future<void> Function()? initPlatform,
     @visibleForTesting ReminderDelivery? deliver,
+    @visibleForTesting PermissionReader? readPermissions,
   })  : _initPlatformOverride = initPlatform,
-        _deliverOverride = deliver;
+        _deliverOverride = deliver,
+        _readPermissions = readPermissions ?? _readPlatformPermissions;
 
   final Future<void> Function()? _initPlatformOverride;
   final ReminderDelivery? _deliverOverride;
+  final PermissionReader _readPermissions;
+  // What the last delivery was planned under.
+  PermissionState? _lastPermissions;
 
   static const _phaseWarning = 'phase_warning';
   static const _phaseSwitch = 'phase_switch';
@@ -249,6 +259,7 @@ class Reminders implements ReminderSink {
       final clear = _clearPending;
       _clearPending = false;
       try {
+        _lastPermissions = await _readPermissions();
         final deliver = _deliverOverride ?? _deliver;
         await deliver(reminders, clear, isCurrent);
       } catch (e) {
@@ -257,6 +268,21 @@ class Reminders implements ReminderSink {
         _log('update reminders', e);
       }
     });
+  }
+
+  /// Whether a notification or exact alarm permission differs from what the
+  /// last delivery used. False on non-Android, before init, before any
+  /// delivery, or if the permissions can't be read. Never throws.
+  Future<bool> permissionsChanged() async {
+    final last = _lastPermissions;
+    if (!_ready || last == null) return false;
+    try {
+      final now = await _readPermissions();
+      return now != null && now != last;
+    } catch (e) {
+      _log('read permissions', e);
+      return false;
+    }
   }
 
   Future<void> _deliver(
@@ -463,6 +489,14 @@ class Reminders implements ReminderSink {
       _log('show test notification', e);
       return false;
     }
+  }
+
+  static Future<PermissionState?> _readPlatformPermissions() async {
+    if (kIsWeb || !Platform.isAndroid) return null;
+    return (
+      notification: (await Permission.notification.status).isGranted,
+      exactAlarm: (await Permission.scheduleExactAlarm.status).isGranted,
+    );
   }
 
   void _log(String what, Object e) {

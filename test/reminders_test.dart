@@ -172,6 +172,70 @@ void main() {
     });
   });
 
+  group('permission changes', () {
+    late bool notification;
+    late bool exact;
+    late Reminders r;
+
+    Future<void> setUpReminders({bool init = true}) async {
+      r = Reminders(
+        initPlatform: () async {},
+        deliver: (_, __, ___) async {},
+        readPermissions: () async =>
+            (notification: notification, exactAlarm: exact),
+      );
+      if (init) await r.init(onSnooze: (_, __) {}, onOpen: () {});
+    }
+
+    setUp(() {
+      notification = false;
+      exact = false;
+    });
+
+    test('false before init and before any delivery', () async {
+      await setUpReminders(init: false);
+      expect(await r.permissionsChanged(), isFalse);
+      await r.init(onSnooze: (_, __) {}, onOpen: () {});
+      expect(await r.permissionsChanged(), isFalse);
+    });
+
+    test('denied then granted reports true; unchanged reports false',
+        () async {
+      await setUpReminders();
+      await r.replaceAll([reminder(1)]);
+      expect(await r.permissionsChanged(), isFalse);
+      notification = true;
+      expect(await r.permissionsChanged(), isTrue);
+      expect(await r.permissionsChanged(), isTrue);
+    });
+
+    test('the exact alarm permission counts too', () async {
+      await setUpReminders();
+      await r.replaceAll([reminder(1)]);
+      exact = true;
+      expect(await r.permissionsChanged(), isTrue);
+    });
+
+    test('a new delivery resets it', () async {
+      await setUpReminders();
+      await r.replaceAll([reminder(1)]);
+      notification = true;
+      await r.replaceAll([reminder(1)], clearShown: false);
+      expect(await r.permissionsChanged(), isFalse);
+    });
+
+    test('a failing read is false and never throws', () async {
+      final bad = Reminders(
+        initPlatform: () async {},
+        deliver: (_, __, ___) async {},
+        readPermissions: () async => throw StateError('no plugin'),
+      );
+      await bad.init(onSnooze: (_, __) {}, onOpen: () {});
+      await bad.replaceAll([reminder(1)]);
+      expect(await bad.permissionsChanged(), isFalse);
+    });
+  });
+
   group('DueReminders', () {
     final base = DateTime.utc(2026, 1, 1, 9);
     Reminder at(int id, int seconds,
