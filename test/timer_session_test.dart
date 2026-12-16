@@ -164,4 +164,185 @@ void main() {
     final paused = fresh().pause(m(1)).toJson()..['pausedRemainingMs'] = -1;
     expect(() => TimerSession.fromJson(paused), throwsFormatException);
   });
+
+  group('confirming', () {
+    const c = TimerSettings(confirmSwitches: true);
+    const w = TimerSettings(
+        confirmSwitches: true, walkEnabled: true, walkFrequency: 1);
+
+    Map<String, Object?> alpha8Json({required DateTime start}) => {
+          'settings': {
+            'sitMinutes': 30,
+            'standMinutes': 30,
+            'walkEnabled': false,
+            'walkMinutes': 5,
+            'walkFrequency': 2,
+            'startPhase': 'sit',
+            'warningEnabled': true,
+            'warningTime': 5,
+            'keepScreenOn': false,
+            'useSeconds': false,
+          },
+          'phase': 'sit',
+          'walkCycles': 0,
+          'phaseEndsAt': start.add(const Duration(minutes: 30)).toIso8601String(),
+          'pausedRemainingMs': null,
+          'lastControlAt': start.toIso8601String(),
+        };
+
+    test('confirming stays in the phase and counts over', () {
+      final s = TimerSession.start(c, t0).at(m(90))!;
+      expect(s.phase, Phase.sit);
+      expect(s.remaining(m(90)), Duration.zero);
+      expect(s.over(m(90)), const Duration(minutes: 60));
+      expect(s.isOver(m(90)), isTrue);
+      expect(s.isOver(m(10)), isFalse);
+      expect(s.over(m(10)), Duration.zero);
+      expect(s.spent(m(90)), const Duration(minutes: 90));
+      expect(s.spent(m(10)), const Duration(minutes: 10));
+    });
+
+    test('a late switch gives the next phase its full length', () {
+      final s = TimerSession.start(c, t0).switchPhase(m(40));
+      expect((s.phase, s.phaseEndsAt), (Phase.stand, m(70)));
+      expect(s.phaseSpan, const Duration(minutes: 30));
+    });
+
+    test('skipping a stand starts a fresh sit', () {
+      final s = TimerSession.start(c, t0).skipUpcoming(m(40));
+      expect((s.phase, s.phaseEndsAt, s.askedPhase), (Phase.sit, m(70), null));
+    });
+
+    test('skipping a stand with a walk due asks for the walk', () {
+      final s = TimerSession.start(w, t0).skipUpcoming(m(40));
+      expect((s.phase, s.phaseEndsAt, s.upcomingPhase),
+          (Phase.sit, m(30), Phase.walk));
+      final again = s.skipUpcoming(m(41));
+      expect((again.phase, again.phaseEndsAt), (Phase.sit, m(71)));
+      expect(again.askedPhase, isNull);
+      expect(s.switchPhase(m(41)).phase, Phase.walk);
+      expect(s.switchPhase(m(41)).askedPhase, isNull);
+    });
+
+    test('skipping a walk while standing asks for the sit', () {
+      final s = TimerSession.start(w, t0).switchPhase(m(30)).skipUpcoming(m(61));
+      expect((s.phase, s.upcomingPhase), (Phase.stand, Phase.sit));
+    });
+
+    test('pause while over freezes the time over', () {
+      final s = TimerSession.start(c, t0).pause(m(40));
+      expect(s.over(m(500)), const Duration(minutes: 10));
+      expect(s.resume(m(500)).over(m(502)), const Duration(minutes: 12));
+    });
+
+    test('add time while over counts from now', () {
+      final s =
+          TimerSession.start(c, t0).addTime(const Duration(minutes: 5), m(40));
+      expect(s.phaseEndsAt, m(45));
+      expect(s.phaseSpan, const Duration(minutes: 45));
+    });
+
+    test('add time before the end moves both', () {
+      final s =
+          TimerSession.start(c, t0).addTime(const Duration(minutes: 5), m(10));
+      expect(s.phaseEndsAt, m(35));
+      expect(s.phaseSpan, const Duration(minutes: 35));
+    });
+
+    test('controls while paused and over stay paused', () {
+      final p = TimerSession.start(c, t0).pause(m(40));
+      expect(p.switchPhase(m(50)).pausedRemaining, const Duration(minutes: 30));
+      expect(p.addTime(const Duration(minutes: 5), m(50)).pausedRemaining,
+          const Duration(minutes: 5));
+      expect(p.skipUpcoming(m(50)).pausedRemaining, const Duration(minutes: 30));
+    });
+
+    test('every control counts, a no-op pause or resume does not', () {
+      var s = TimerSession.start(c, t0);
+      expect(s.controls, 0);
+      expect(s.control, '${t0.millisecondsSinceEpoch}-0');
+      s = s.addTime(const Duration(minutes: 1), m(1));
+      expect(s.controls, 1);
+      s = s.resume(m(2));
+      expect(s.controls, 1);
+      s = s.pause(m(3));
+      expect(s.controls, 2);
+      s = s.pause(m(4));
+      expect(s.controls, 2);
+      s = s.resume(m(5));
+      expect(s.controls, 3);
+      s = s.skipUpcoming(m(6));
+      expect(s.controls, 4);
+      s = s.switchPhase(m(7));
+      expect(s.controls, 5);
+      expect(s.control, '${m(7).millisecondsSinceEpoch}-5');
+    });
+
+    test('withSettings swaps the settings only', () {
+      final s = TimerSession.start(c, t0).withSettings(c.copyWith(sitMinutes: 10));
+      expect(s.settings.sitMinutes, 10);
+      expect(s.phaseEndsAt, m(30));
+      expect(s.controls, 0);
+    });
+
+    test('alpha.8: replays missed phases, then confirms', () {
+      final s = TimerSession.fromAlpha8(alpha8Json(start: t0), m(70))!;
+      expect((s.phase, s.phaseEndsAt, s.settings.confirmSwitches),
+          (Phase.sit, m(90), true));
+      expect(TimerSession.fromAlpha8(alpha8Json(start: t0), m(480)), isNull);
+    });
+
+    test('alpha.8: a paused session is kept, confirming', () {
+      final json = alpha8Json(start: t0)
+        ..['phaseEndsAt'] = null
+        ..['pausedRemainingMs'] = const Duration(minutes: 7).inMilliseconds;
+      final s = TimerSession.fromAlpha8(json, m(5000))!;
+      expect(s.isPaused, isTrue);
+      expect(s.pausedRemaining, const Duration(minutes: 7));
+      expect(s.settings.confirmSwitches, isTrue);
+    });
+
+    test('automatic catches up over 30 days', () {
+      final s = TimerSession.start(c.copyWith(confirmSwitches: false), t0)
+          .at(t0.add(const Duration(days: 30)), catchUp: CatchUp.everyPhase)!;
+      expect(s.phaseEndsAt!.isAfter(t0.add(const Duration(days: 30))), isTrue);
+    });
+
+    test('JSON round trip keeps every new field', () {
+      final s = TimerSession.start(w.copyWith(nudgeMinutes: 7), t0)
+          .addTime(const Duration(minutes: 3), m(1))
+          .skipUpcoming(m(2));
+      final json = jsonDecode(jsonEncode(s.toJson())) as Map<String, Object?>;
+      expect(json['version'], 2);
+      final back = TimerSession.fromJson(json);
+      expect(back.controls, s.controls);
+      expect(back.phaseSpan, s.phaseSpan);
+      expect(back.askedPhase, Phase.walk);
+      expect(back.askedCycles, 0);
+      expect(back.settings.confirmSwitches, isTrue);
+      expect(back.settings.nudgeMinutes, 7);
+      expect(back.toJson(), s.toJson());
+    });
+
+    test('missing new fields fall back', () {
+      final json = TimerSession.start(c, t0).toJson()
+        ..remove('phaseSpanMs')
+        ..remove('controls');
+      final back = TimerSession.fromJson(json);
+      expect(back.phaseSpan, const Duration(minutes: 30));
+      expect(back.controls, 0);
+    });
+
+    test('negative pausedRemainingMs needs confirming', () {
+      final over = TimerSession.start(c, t0).pause(m(40));
+      expect(over.pausedRemaining, const Duration(minutes: -10));
+      expect(TimerSession.fromJson(over.toJson()).pausedRemaining,
+          const Duration(minutes: -10));
+      final json = TimerSession.start(const TimerSettings(), t0)
+          .pause(m(1))
+          .toJson()
+        ..['pausedRemainingMs'] = -1;
+      expect(() => TimerSession.fromJson(json), throwsFormatException);
+    });
+  });
 }

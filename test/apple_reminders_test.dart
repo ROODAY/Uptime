@@ -440,7 +440,7 @@ void main() {
         final late = timeOf(all[i * 2 + 1]).difference(s.phaseEndsAt!);
         expect(late.inMilliseconds, inInclusiveRange(0, 999));
         expect(all[i * 2 + 1].arguments['body'],
-            "It's time to ${s.nextPhase.label}!");
+            "It's time to ${s.upcomingPhase.label}!");
         s = s.onPhaseEnd();
       }
     });
@@ -663,7 +663,7 @@ void main() {
       final s = controller.session!;
       expect(s.phase, Phase.stand);
       expect(s.phaseEndsAt, now.add(minute * 10));
-      expect(s.nextPhase, Phase.walk);
+      expect(s.upcomingPhase, Phase.walk);
       for (final settings in [s.settings, controller.settings]) {
         expect(settings.toJson(), {
           'sitMinutes': 45,
@@ -676,6 +676,8 @@ void main() {
           'warningEnabled': true,
           'warningTime': 4,
           'keepScreenOn': true,
+          'confirmSwitches': false,
+          'nudgeMinutes': 5,
         });
       }
       expect(await IOSTimerState.load(), isNull);
@@ -763,7 +765,7 @@ void main() {
       expect(planned.map((p) => p.phase), contains('Walk'));
       for (final p in planned) {
         expect(p.phase, s.phase.label);
-        expect(p.next, s.nextPhase.label);
+        expect(p.next, s.upcomingPhase.label);
         expect(p.end, s.phaseEndsAt);
         s = s.onPhaseEnd();
       }
