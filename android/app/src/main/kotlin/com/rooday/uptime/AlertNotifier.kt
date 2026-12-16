@@ -1,0 +1,160 @@
+package com.rooday.uptime
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.graphics.drawable.Icon
+import android.os.Build
+
+/** Shows the one Uptime alert. Never throws: a missing permission just shows nothing. */
+object AlertNotifier {
+    const val ALERT_ID = 1
+    const val TEST_ID = 999
+
+    private const val WARNING = "phase_warning"
+    private const val SWITCH = "phase_switch"
+    private const val BUTTON_RECEIVER = "com.rooday.uptime.ButtonReceiver"
+    private const val CONTENT_REQUEST = 2
+    private const val BUTTON_REQUEST = 10
+    private const val MAX_BUTTONS = 3
+
+    private val warningVibration = longArrayOf(0, 200, 100, 200)
+    private val switchVibration = longArrayOf(0, 250, 250, 250)
+
+    private fun manager(context: Context) =
+        context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+    /** The same ids, names and descriptions as the channels lib/reminders.dart creates. */
+    fun createChannels(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        try {
+            val m = manager(context)
+            m.createNotificationChannel(
+                channel(WARNING, "Phase Warning", "Warn before phase ends", warningVibration)
+            )
+            m.createNotificationChannel(
+                channel(SWITCH, "Phase Switch", "Notify when phase switches", switchVibration)
+            )
+        } catch (e: Exception) {
+            // The alert is still shown (without sound) if the channel can't be made.
+        }
+    }
+
+    private fun channel(id: String, name: String, description: String, vibration: LongArray) =
+        NotificationChannel(id, name, NotificationManager.IMPORTANCE_HIGH).apply {
+            this.description = description
+            enableVibration(true)
+            vibrationPattern = vibration
+        }
+
+    fun show(context: Context, alert: Alert) {
+        try {
+            createChannels(context)
+            val now = System.currentTimeMillis()
+            val builder = builder(context, alert.channel)
+                .setSmallIcon(iconFor(alert.icon))
+                .setContentTitle(alert.title)
+                .setContentText(alert.bodyAt(now))
+                .setContentIntent(contentIntent(context))
+                .setAutoCancel(true)
+                // Replacing the alert must sound again.
+                .setOnlyAlertOnce(false)
+                .setWhen(alert.atMs)
+            alert.clearAfterMs?.let { clearAfter ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    builder.setTimeoutAfter((clearAfter - (now - alert.atMs)).coerceAtLeast(1L))
+                }
+            }
+            alert.buttons.take(MAX_BUTTONS).forEachIndexed { i, b ->
+                builder.addAction(
+                    Notification.Action.Builder(
+                        Icon.createWithResource(context, iconFor(alert.icon)),
+                        b.label,
+                        buttonIntent(context, i, b, alert),
+                    ).build()
+                )
+            }
+            notify(context, ALERT_ID, builder.build())
+        } catch (e: Exception) {
+            // Nothing to show it with; the chain carries on.
+        }
+    }
+
+    fun clear(context: Context) {
+        try {
+            manager(context).cancel(ALERT_ID)
+        } catch (e: Exception) {
+        }
+    }
+
+    /** False if it could not be shown, for example without notification permission. */
+    fun showTest(context: Context, title: String, body: String): Boolean = try {
+        createChannels(context)
+        val n = builder(context, SWITCH)
+            .setSmallIcon(R.drawable.ic_stat_notify)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setContentIntent(contentIntent(context))
+            .setAutoCancel(true)
+            .build()
+        notify(context, TEST_ID, n)
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun notify(context: Context, id: Int, notification: Notification): Boolean {
+        val m = manager(context)
+        if (!m.areNotificationsEnabled()) return false
+        m.notify(id, notification)
+        return true
+    }
+
+    @Suppress("DEPRECATION")
+    private fun builder(context: Context, channel: String): Notification.Builder {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            return Notification.Builder(context, channel)
+        }
+        // Before Android 8 there are no channels: priority and vibration are set here.
+        return Notification.Builder(context)
+            .setPriority(Notification.PRIORITY_HIGH)
+            .setDefaults(Notification.DEFAULT_SOUND)
+            .setVibrate(if (channel == WARNING) warningVibration else switchVibration)
+    }
+
+    private fun iconFor(icon: String) = when (icon) {
+        "sit" -> R.drawable.ic_stat_sit
+        "stand" -> R.drawable.ic_stat_stand
+        "walk" -> R.drawable.ic_stat_walk
+        else -> R.drawable.ic_stat_notify
+    }
+
+    private fun contentIntent(context: Context): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        return PendingIntent.getActivity(
+            context, CONTENT_REQUEST, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    /** `atMs` is left out: the receiver sets it when the button is tapped. */
+    private fun buttonIntent(
+        context: Context,
+        index: Int,
+        button: AlertButton,
+        alert: Alert,
+    ): PendingIntent {
+        val intent = Intent()
+            .setClassName(context, BUTTON_RECEIVER)
+            .putExtra("action", button.id)
+            .putExtra("control", alert.control)
+            .putExtra("phaseEndMs", alert.phaseEndMs)
+        return PendingIntent.getBroadcast(
+            context, BUTTON_REQUEST + index, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+}

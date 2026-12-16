@@ -1,0 +1,127 @@
+package com.rooday.uptime
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+data class TimerState(
+    val revision: Int,
+    val session: String?,
+    val schedule: AlertSchedule?,
+    val handledMs: Long,
+)
+
+/**
+ * The timer as Dart last saved it: one JSON string in the preferences file `uptime_timer`.
+ * [TimerState.session] is opaque here. The schedule is kept as the JSON string Dart wrote
+ * and parsed on every read. Every method is synchronized, so a receiver and the method
+ * channel can't interleave a read and a write.
+ */
+object TimerStorage {
+    private const val FILE = "uptime_timer"
+    private const val KEY = "state"
+
+    /** Null if never written or unreadable. Never throws. */
+    @Synchronized
+    fun read(context: Context): TimerState? = try {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY, null)
+            ?.let { parseState(it) }
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * Null if the stored revision isn't [base] (0 = never written, or unreadable). Otherwise
+     * the new revision. [handledMs] becomes now. Written with commit().
+     *
+     * @throws IllegalArgumentException if [scheduleJson] isn't a readable schedule
+     */
+    @Synchronized
+    fun commit(context: Context, base: Int, session: String?, scheduleJson: String?): Int? {
+        if (scheduleJson != null) {
+            try {
+                parseSchedule(JSONObject(scheduleJson))
+            } catch (e: JSONException) {
+                throw IllegalArgumentException("Unreadable schedule", e)
+            }
+        }
+        if ((read(context)?.revision ?: 0) != base) return null
+        val revision = base + 1
+        write(context, revision, session, scheduleJson, System.currentTimeMillis())
+        return revision
+    }
+
+    /** False if the stored revision isn't [revision]. */
+    @Synchronized
+    fun markHandled(context: Context, revision: Int, atMs: Long): Boolean {
+        val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        return try {
+            val json = JSONObject(prefs.getString(KEY, null) ?: return false)
+            if (parseState(json.toString())?.revision != revision) return false
+            prefs.edit().putString(KEY, json.put("handledMs", atMs).toString()).commit()
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun write(
+        context: Context,
+        revision: Int,
+        session: String?,
+        scheduleJson: String?,
+        handledMs: Long,
+    ) {
+        val json = JSONObject()
+            .put("revision", revision)
+            .put("session", session ?: JSONObject.NULL)
+            .put("schedule", scheduleJson ?: JSONObject.NULL)
+            .put("handledMs", handledMs)
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+            .putString(KEY, json.toString()).commit()
+    }
+
+    private fun parseState(text: String): TimerState? = try {
+        val json = JSONObject(text)
+        TimerState(
+            revision = json.getInt("revision"),
+            session = if (json.isNull("session")) null else json.getString("session"),
+            schedule = if (json.isNull("schedule")) {
+                null
+            } else {
+                parseSchedule(JSONObject(json.getString("schedule")))
+            },
+            handledMs = json.getLong("handledMs"),
+        )
+    } catch (e: JSONException) {
+        null
+    }
+
+    /** Reads what `AlertSchedule.toJson()` in Dart writes. */
+    private fun parseSchedule(json: JSONObject) = AlertSchedule(
+        once = parseAlerts(json.getJSONArray("once")),
+        repeating = parseAlerts(json.getJSONArray("repeat")),
+        periodMs = json.getLong("periodMs"),
+        phaseEndMoves = json.getBoolean("phaseEndMoves"),
+    )
+
+    private fun parseAlerts(array: JSONArray): List<Alert> = (0 until array.length()).map { i ->
+        val a = array.getJSONObject(i)
+        val buttons = a.getJSONArray("actions")
+        Alert(
+            atMs = a.getLong("atMs"),
+            title = a.getString("title"),
+            body = a.getString("body"),
+            icon = a.getString("icon"),
+            channel = a.getString("channel"),
+            clearAfterMs = if (a.isNull("clearAfterMs")) null else a.getLong("clearAfterMs"),
+            phaseEndMs = a.getLong("phaseEndMs"),
+            control = a.getString("control"),
+            unitMs = a.getLong("unitMs"),
+            buttons = (0 until buttons.length()).map { j ->
+                val b = buttons.getJSONObject(j)
+                AlertButton(b.getString("id"), b.getString("label"))
+            },
+        )
+    }
+}

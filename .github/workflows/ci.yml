@@ -37,6 +37,10 @@ jobs:
       - name: Build APK
         run: flutter build apk --debug --target-platform android-arm64
 
+      - name: Kotlin unit tests
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest
+
       - uses: actions/upload-artifact@v7
         with:
           name: uptime-debug-apk
