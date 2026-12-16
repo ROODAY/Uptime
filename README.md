@@ -72,6 +72,7 @@ Uptime fixes that. Set how long you want to sit and stand (and, if you like, tak
 - **Android** answers the alert's buttons in the background, without opening the app.
 - **iOS** hands the system about 16 phases of reminders ahead of time and tops them up when the app is open. If they have all passed by the time you open the app, the timer is dropped. The Delay buttons open the app.
 - **macOS** reminders come from the running app. It doesn't resume after quitting, and after sleep it moves on only one phase.
+- **Untested** means it may work, but hasn't been tried on a device yet.
 - **Buttons in the app:** Switch now, Pause, Add time and Stop work on every platform. Skip, and Switch as an answer to a finished phase, only appear when confirming is on, so not on macOS or iOS.
 
 ## Screenshots
@@ -147,6 +148,7 @@ lib/main.dart           # App startup and screens
 lib/timer/              # Timer rules, saved settings and session, alert planning
 lib/reminders.dart      # Delivers reminders on Windows and Linux
 lib/android_timer.dart  # Android saved timer, alert buttons and background start
+lib/exact_alarm.dart    # Android's exact alarm permission: explained once, then in Settings
 android/.../kotlin/     # Android alarms and alerts (follow the saved schedule, no timer rules)
 lib/apple_*.dart        # Connects the timer to macOS and iOS reminders
 lib/macos_*.dart lib/ios_*.dart  # macOS and iOS reminders and saved timer

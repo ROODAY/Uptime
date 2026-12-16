@@ -157,7 +157,7 @@ class TimerController extends ChangeNotifier {
     // Catching up is not a control, so nothing is saved.
     _session = stored?.at(_clock());
     if (_session == null) {
-      // Nothing stored: clear any alerts orphaned by a crash.
+      // Nothing stored: stop any planned alerts. Those on screen stay.
       _followAlerts(AlertSchedule.empty, clearShown: false);
     } else {
       rescheduleReminders();

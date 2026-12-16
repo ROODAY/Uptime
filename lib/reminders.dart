@@ -38,11 +38,6 @@ class LatestOnly {
   }
 }
 
-/// The plugin only calls this from a background isolate for actions that
-/// don't open the app. Ours all do, so there is nothing to handle there.
-@pragma('vm:entry-point')
-void reminderTapBackground(NotificationResponse response) {}
-
 typedef ReminderDelivery = Future<void> Function(
     AlertSchedule schedule, bool clearShown, Alert? show);
 
@@ -146,7 +141,6 @@ class Reminders implements ReminderSink {
           ),
         ),
         onDidReceiveNotificationResponse: _onResponse,
-        onDidReceiveBackgroundNotificationResponse: reminderTapBackground,
       );
     } else {
       // Linux requires its own settings; initialize() throws without them.

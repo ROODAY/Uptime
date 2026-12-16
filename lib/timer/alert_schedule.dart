@@ -173,7 +173,7 @@ class AlertSchedule {
       };
 }
 
-List<({AlertAction action, String label})> _answerActions = const [
+const List<({AlertAction action, String label})> _answerActions = [
   (action: AlertAction.switchPhase, label: 'Switch'),
   (action: AlertAction.skip, label: 'Skip'),
   (action: AlertAction.pause, label: 'Pause'),
@@ -289,8 +289,8 @@ AlertSchedule planAlerts(TimerSession session, DateTime now) {
   if (end.isAfter(n)) once.add(make.phaseSwitch(first.phase, end));
 
   // The following phases, up to and including the one that is this phase
-  // again. The cap only
-  // stops a corrupt session (one that never comes round) from looping.
+  // again. The cap only stops a corrupt session (one that never comes round)
+  // from looping.
   final repeating = <Alert>[];
   var period = Duration.zero;
   var cur = first;
