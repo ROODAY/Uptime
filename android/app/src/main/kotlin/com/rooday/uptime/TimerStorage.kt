@@ -36,12 +36,19 @@ object TimerStorage {
 
     /**
      * Null if the stored revision isn't [base] (0 = never written, or unreadable). Otherwise
-     * the new revision. [handledMs] becomes now. Written with commit().
+     * the new revision. [plannedMs], when the schedule was planned, becomes the handled time:
+     * an alert that has come due since is still to be shown. Written with commit().
      *
      * @throws IllegalArgumentException if [scheduleJson] isn't a readable schedule
      */
     @Synchronized
-    fun commit(context: Context, base: Int, session: String?, scheduleJson: String?): Int? {
+    fun commit(
+        context: Context,
+        base: Int,
+        session: String?,
+        scheduleJson: String?,
+        plannedMs: Long,
+    ): Int? {
         if (scheduleJson != null) {
             try {
                 parseSchedule(JSONObject(scheduleJson))
@@ -51,7 +58,7 @@ object TimerStorage {
         }
         if ((read(context)?.revision ?: 0) != base) return null
         val revision = base + 1
-        write(context, revision, session, scheduleJson, System.currentTimeMillis())
+        write(context, revision, session, scheduleJson, plannedMs)
         return revision
     }
 
@@ -115,10 +122,19 @@ object TimerStorage {
         phaseEndMoves = json.getBoolean("phaseEndMoves"),
     )
 
-    private fun parseAlerts(array: JSONArray): List<Alert> = (0 until array.length()).map { i ->
-        val a = array.getJSONObject(i)
+    /** @throws IllegalArgumentException if [text] isn't what `Alert.toJson()` in Dart writes */
+    fun parseAlert(text: String): Alert = try {
+        parseAlert(JSONObject(text))
+    } catch (e: JSONException) {
+        throw IllegalArgumentException("Unreadable alert", e)
+    }
+
+    private fun parseAlerts(array: JSONArray): List<Alert> =
+        (0 until array.length()).map { i -> parseAlert(array.getJSONObject(i)) }
+
+    private fun parseAlert(a: JSONObject): Alert {
         val buttons = a.getJSONArray("actions")
-        Alert(
+        return Alert(
             atMs = a.getLong("atMs"),
             title = a.getString("title"),
             body = a.getString("body"),

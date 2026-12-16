@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'alert_schedule.dart';
 import 'timer_session.dart';
 
 const String _settingsKey = 'timer_settings';
@@ -17,11 +18,35 @@ abstract class TimerStore {
   Future<void> saveSession(TimerSession? session);
 }
 
+/// [revision] goes up with every save; 0 is never saved.
+typedef StoredSession = ({TimerSession? session, int revision});
+
+/// A store another isolate may write to as well. Its sessions are saved with
+/// [commit] only, together with their alerts.
+abstract class SharedTimerStore implements TimerStore {
+  Future<StoredSession> load();
+
+  /// The new revision, or null if the stored one isn't [base]; then nothing
+  /// was saved. The store delivers [schedule] from then on. An alert in it
+  /// that has come due since [plannedAt] is shown at once, otherwise [show].
+  Future<int?> commit({
+    required int base,
+    required TimerSession? session,
+    required AlertSchedule schedule,
+    required DateTime plannedAt,
+    bool clearShown = true,
+    Alert? show,
+  });
+
+  /// Called when another writer has saved.
+  set onChanged(void Function()? callback);
+}
+
 /// Developer options (`useSeconds`) are not saved in settings.
 String _encodeSettings(TimerSettings settings) =>
     jsonEncode(settings.copyWith(useSeconds: false).toJson());
 
-String _encodeSession(TimerSession session) => jsonEncode(session.toJson());
+String encodeSession(TimerSession session) => jsonEncode(session.toJson());
 
 Map<String, Object?>? _decodeMap(Object? raw) {
   if (raw is! String) return null;
@@ -43,7 +68,8 @@ TimerSettings _decodeSettings(Object? raw) {
   }
 }
 
-TimerSession? _decodeSession(Object? raw) {
+/// Null for anything unreadable.
+TimerSession? decodeSession(Object? raw) {
   final json = _decodeMap(raw);
   if (json == null) return null;
   try {
@@ -81,7 +107,7 @@ class PrefsTimerStore implements TimerStore {
       if (json != null && !json.containsKey('version')) {
         return await loadUnversioned(json);
       }
-      return _decodeSession(raw);
+      return decodeSession(raw);
     } catch (e) {
       // ignore: avoid_print
       print('[ERROR] Failed to load timer session: $e');
@@ -115,7 +141,7 @@ class PrefsTimerStore implements TimerStore {
     final prefs = await SharedPreferences.getInstance();
     final ok = session == null
         ? await prefs.remove(_sessionKey)
-        : await prefs.setString(_sessionKey, _encodeSession(session));
+        : await prefs.setString(_sessionKey, encodeSession(session));
     if (!ok) throw Exception('preferences write returned false');
   }
 }
@@ -130,7 +156,7 @@ class MemoryTimerStore implements TimerStore {
   Future<TimerSettings> loadSettings() async => _decodeSettings(_settings);
 
   @override
-  Future<TimerSession?> loadSession() async => _decodeSession(_session);
+  Future<TimerSession?> loadSession() async => decodeSession(_session);
 
   @override
   Future<void> saveSettings(TimerSettings settings) async {
@@ -139,6 +165,6 @@ class MemoryTimerStore implements TimerStore {
 
   @override
   Future<void> saveSession(TimerSession? session) async {
-    _session = session == null ? null : _encodeSession(session);
+    _session = session == null ? null : encodeSession(session);
   }
 }

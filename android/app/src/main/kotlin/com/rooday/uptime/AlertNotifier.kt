@@ -7,7 +7,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.util.Log
 
 /** Shows the one Uptime alert. Never throws: a missing permission just shows nothing. */
@@ -18,7 +20,9 @@ object AlertNotifier {
 
     private const val WARNING = "phase_warning"
     private const val SWITCH = "phase_switch"
-    private const val BUTTON_RECEIVER = "com.rooday.uptime.ButtonReceiver"
+    const val EXTRA_ACTION = "action"
+    const val EXTRA_CONTROL = "control"
+    const val EXTRA_PHASE_END = "phaseEndMs"
     private const val CONTENT_REQUEST = 2
     private const val BUTTON_REQUEST = 10
     private const val MAX_BUTTONS = 3
@@ -29,7 +33,7 @@ object AlertNotifier {
     private fun manager(context: Context) =
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-    /** The same ids, names and descriptions as the channels lib/reminders.dart creates. */
+    /** The same ids, names and descriptions as in alpha.8, so people's sound choices stay. */
     fun createChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         try {
@@ -66,6 +70,10 @@ object AlertNotifier {
                 // Replacing the alert must sound again.
                 .setOnlyAlertOnce(false)
                 .setWhen(alert.atMs)
+                .addExtras(Bundle().apply {
+                    putString(EXTRA_CONTROL, alert.control)
+                    putLong(EXTRA_PHASE_END, alert.phaseEndMs)
+                })
             alert.clearAfterMs?.let { clearAfter ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     builder.setTimeoutAfter((clearAfter - (now - alert.atMs)).coerceAtLeast(1L))
@@ -91,6 +99,24 @@ object AlertNotifier {
             manager(context).cancel(ALERT_ID)
         } catch (e: Exception) {
             Log.e(TAG, "Could not clear the alert", e)
+        }
+    }
+
+    /**
+     * Clears the alert whose button was tapped. One that has replaced it since stays, so the
+     * second tap of a double tap doesn't remove the alert the first one led to.
+     */
+    fun clearTapped(context: Context, control: String?, phaseEndMs: Long) {
+        try {
+            val shown = manager(context).activeNotifications.find { it.id == ALERT_ID } ?: return
+            val extras = shown.notification.extras
+            if (extras.getString(EXTRA_CONTROL) == control &&
+                extras.getLong(EXTRA_PHASE_END) == phaseEndMs
+            ) {
+                clear(context)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not clear the tapped alert", e)
         }
     }
 
@@ -145,19 +171,22 @@ object AlertNotifier {
         )
     }
 
-    /** `atMs` is left out: the receiver sets it when the button is tapped. */
+    /**
+     * The tap time is left out: the receiver adds it. The data makes the intent this alert's
+     * own; otherwise a newer alert would change what a button still on screen sends.
+     */
     private fun buttonIntent(
         context: Context,
         index: Int,
         button: AlertButton,
         alert: Alert,
     ): PendingIntent {
-        val intent = Intent()
-            .setClassName(context, BUTTON_RECEIVER)
+        val intent = Intent(context, ButtonReceiver::class.java)
+            .setData(Uri.fromParts("uptime", "${alert.control}/${alert.phaseEndMs}", null))
             .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
-            .putExtra("action", button.id)
-            .putExtra("control", alert.control)
-            .putExtra("phaseEndMs", alert.phaseEndMs)
+            .putExtra(EXTRA_ACTION, button.id)
+            .putExtra(EXTRA_CONTROL, alert.control)
+            .putExtra(EXTRA_PHASE_END, alert.phaseEndMs)
         return PendingIntent.getBroadcast(
             context, BUTTON_REQUEST + index, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,

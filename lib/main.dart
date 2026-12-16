@@ -6,6 +6,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'android_timer.dart';
 import 'desktop_tray.dart';
 import 'instance_lock.dart';
 import 'reminders.dart';
@@ -46,7 +47,9 @@ Future<void> main() async {
     print('[ERROR] Failed to initialize desktop tray: $e');
   }
   final reminders = Reminders();
+  final android = Platform.isAndroid ? AndroidTimerStore() : null;
   final TimerStore store = reminders.apple?.store ??
+      android ??
       (InstanceLock.isPrimary ? PrefsTimerStore() : MemoryTimerStore());
   final controller = TimerController(
     store: store,
@@ -58,6 +61,7 @@ Future<void> main() async {
   } catch (e) {
     print('[ERROR] Failed to load the timer: $e');
   }
+  android?.repair();
   runApp(MainApp(controller: controller, reminders: reminders));
   // After load, so a tap that launched the app finds its session. Not
   // awaited: it must never delay or prevent the app opening.

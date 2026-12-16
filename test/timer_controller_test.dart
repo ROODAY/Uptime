@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:Uptime/android_timer.dart' show handleTap;
 import 'package:Uptime/timer/alert_schedule.dart';
 import 'package:Uptime/timer/alert_tap.dart';
 import 'package:Uptime/timer/timer_controller.dart';
@@ -8,6 +9,8 @@ import 'package:Uptime/timer/timer_session.dart';
 import 'package:Uptime/timer/timer_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'fake_shared_store.dart';
 
 final t0 = DateTime.utc(2026, 1, 1, 9);
 DateTime m(int minutes) => t0.add(Duration(minutes: minutes));
@@ -524,6 +527,207 @@ void main() {
       slow.gate.complete();
       await c2.idle;
       expect(sink.calls.single.show!.kind, AlertKind.phaseOver);
+    });
+  });
+
+  group('with a shared store', () {
+    late FakeBackend backend;
+    late FakeSharedStore app;
+    late FakeSharedStore background;
+
+    setUp(() async {
+      backend = FakeBackend();
+      app = backend.open();
+      background = backend.open();
+      c.dispose();
+      c = make(app);
+      await c.load();
+      c.start();
+      await c.idle;
+      app.commits.clear();
+      app.attempts = 0;
+    });
+
+    tearDown(() => expect(sink.calls, isEmpty));
+
+    void expectSaved() {
+      expect(backend.session?.toJson(), c.session?.toJson());
+    }
+
+    test('controls are saved with their alerts', () async {
+      now = m(31);
+      c.switchPhase();
+      now = m(32);
+      await c.idle;
+      final saved = app.commits.single;
+      expect((saved.base, saved.plannedAt), (1, m(31)));
+      expect(saved.session!.phaseEndsAt, m(61));
+      expect(saved.schedule, sameSchedule(planAlerts(saved.session!, m(31))));
+      expect((saved.clearShown, saved.show), (true, null));
+      c.stop();
+      await c.idle;
+      expect(backend.raw, isNull);
+      expect(app.commits.last.schedule, isEmptySchedule);
+    });
+
+    test('an automatic phase that ends during the save keeps its alert',
+        () async {
+      c.stop();
+      c.updateSettings(auto);
+      c.start();
+      await c.idle;
+      app.commits.clear();
+      final gate = Completer<void>();
+      app.beforeCommit = () => gate.future;
+      now = m(5);
+      c.addTime(const Duration(minutes: 1));
+      c.addTime(const Duration(minutes: 1));
+      now = m(32);
+      c.refresh();
+      gate.complete();
+      await c.idle;
+      final saved = app.commits.last;
+      expect(saved.schedule.due(now, handled: saved.plannedAt)!.title,
+          'Time to stand');
+      expect(c.session!.phase, Phase.stand);
+    });
+
+    test('opening commits nothing', () async {
+      final c2 = make(backend.open());
+      addTearDown(c2.dispose);
+      now = m(40);
+      await c2.load();
+      c2.rescheduleReminders();
+      await c2.idle;
+      expect(c2.session!.over(now), const Duration(minutes: 10));
+      expect(backend.revision, 1);
+    });
+
+    test('a tap saved before a pause: both count', () async {
+      backend.notify = false;
+      final tap = tapFor(AlertAction.delay5, m(26));
+      await handleTap(background, tap);
+      now = m(27);
+      c.pause();
+      await c.idle;
+      expect(c.session!.isPaused, isTrue);
+      expect(c.remaining, const Duration(minutes: 8));
+      expectSaved();
+    });
+
+    test('changed updates the session without a commit', () async {
+      var notified = 0;
+      c.addListener(() => notified++);
+      now = m(31);
+      await handleTap(background, tapFor(AlertAction.switchPhase, now));
+      await c.idle;
+      expect((c.session!.phase, c.session!.phaseEndsAt), (Phase.stand, m(61)));
+      expect(notified, greaterThan(0));
+      expect(app.attempts, 0);
+      // The next control builds on it at once.
+      c.addTime(const Duration(minutes: 5));
+      await c.idle;
+      expect(app.attempts, 1);
+      expect(backend.session!.phaseEndsAt, m(66));
+    });
+
+    test('a control made during a commit survives a conflict', () async {
+      final gate = Completer<void>();
+      app.beforeCommit = () => gate.future;
+      final tap = tapFor(AlertAction.delay10, m(26));
+      now = m(26);
+      c.addTime(const Duration(minutes: 5));
+      await pumpEventQueue();
+      expect(app.attempts, 1);
+      await handleTap(background, tap);
+      now = m(27);
+      c.addTime(const Duration(minutes: 1));
+      gate.complete();
+      await c.idle;
+      expect(c.session!.phaseEndsAt, m(46));
+      expect(c.session!.controls, 3);
+      expectSaved();
+    });
+
+    test('a control made during a commit is saved after it', () async {
+      final gate = Completer<void>();
+      app.beforeCommit = () => gate.future;
+      c.addTime(const Duration(minutes: 5));
+      await pumpEventQueue();
+      c.addTime(const Duration(minutes: 1));
+      gate.complete();
+      await c.idle;
+      expect(backend.session!.phaseEndsAt, m(36));
+      expect(app.commits.length, 2);
+      expectSaved();
+    });
+
+    test('a control that no longer applies is dropped', () async {
+      backend.notify = false;
+      await handleTap(background, tapFor(AlertAction.pause, m(31)));
+      now = m(32);
+      c.pause();
+      await c.idle;
+      expect(c.session!.controls, 1);
+      expect(c.session!.over(now), const Duration(minutes: 1));
+      expect(app.commits, isEmpty);
+      expectSaved();
+    });
+
+    test('stop wins over a tap', () async {
+      backend.notify = false;
+      await handleTap(background, tapFor(AlertAction.delay5, m(26)));
+      c.stop();
+      await c.idle;
+      expect(c.session, isNull);
+      expect(backend.raw, isNull);
+    });
+
+    test('a commit that fails is not retried, and is saved with the next',
+        () async {
+      app.beforeCommit = () => throw Exception('disk full');
+      now = m(3);
+      c.addTime(const Duration(minutes: 5));
+      await c.idle;
+      expect(app.attempts, 1);
+      expect(c.session!.phaseEndsAt, m(35));
+      expect(backend.session!.phaseEndsAt, m(30));
+      app.beforeCommit = null;
+      c.addTime(const Duration(minutes: 1));
+      await c.idle;
+      expect(app.attempts, 2);
+      expect(backend.session!.phaseEndsAt, m(36));
+      expectSaved();
+    });
+
+    test('a conflict every time ends, and the timer carries on', () async {
+      app.beforeCommit = () async => backend.revision++;
+      c.addTime(const Duration(minutes: 5));
+      await c.idle;
+      expect(app.attempts, lessThan(20));
+      expect(c.session!.phaseEndsAt, m(35));
+    });
+
+    test('a failed load is made up for by the next control', () async {
+      final store = backend.open()..failLoad = true;
+      final c2 = make(store);
+      addTearDown(c2.dispose);
+      await c2.load();
+      expect(c2.session, isNull);
+      store.failLoad = false;
+      c2.start();
+      await c2.idle;
+      expect(store.commits.single.base, 1);
+    });
+
+    test('a tapped Skip that asks for a walk shows it', () async {
+      c.stop();
+      c.updateSettings(walks);
+      c.start();
+      now = m(31);
+      c.tap(tapFor(AlertAction.skip, now));
+      await c.idle;
+      expect(app.commits.last.show!.title, 'Time to walk');
     });
   });
 

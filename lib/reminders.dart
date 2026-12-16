@@ -3,8 +3,8 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:permission_handler/permission_handler.dart';
 
+import 'android_timer.dart' show showAndroidTest;
 import 'apple_reminders.dart';
 import 'timer/alert_schedule.dart';
 import 'timer/alert_tap.dart';
@@ -47,7 +47,8 @@ typedef ReminderDelivery = Future<void> Function(
     AlertSchedule schedule, bool clearShown, Alert? show);
 
 /// Delivers alerts by in-app timers on Windows and Linux. On macOS and iOS
-/// [apple] does it instead, and [follow] does nothing, as on Android.
+/// [apple] does it instead, and on Android the timer store. [follow] then does
+/// nothing.
 class Reminders implements ReminderSink {
   Reminders({
     DateTime Function() clock = DateTime.now,
@@ -68,8 +69,6 @@ class Reminders implements ReminderSink {
   final ReminderDelivery? _deliverOverride;
   final FlutterLocalNotificationsPlugin _plugin;
 
-  static const _phaseWarning = 'phase_warning';
-  static const _phaseSwitch = 'phase_switch';
   // One for every alert, as each replaces the last.
   static const _alertId = 0;
   static const _testId = 999;
@@ -119,8 +118,10 @@ class Reminders implements ReminderSink {
         await apple!.init(
             onDelay: onAppleDelay, onSnooze: onAppleSnooze, onOpen: onOpen);
         _ready = true;
-      } else if (_isAndroid || _isDesktop) {
-        await _initPlatform();
+      } else if (_isAndroid) {
+        _ready = true;
+      } else if (_isDesktop) {
+        await _initDesktop();
         _ready = true;
       }
     } catch (e, stackTrace) {
@@ -133,36 +134,9 @@ class Reminders implements ReminderSink {
     }
   }
 
-  Future<void> _initPlatform() async {
+  Future<void> _initDesktop() async {
     final bool? initialized;
-    if (_isAndroid) {
-      // Channels are required on Android 8.0+.
-      final android = _plugin.resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin>();
-      await android?.createNotificationChannel(const AndroidNotificationChannel(
-        _phaseWarning,
-        'Phase Warning',
-        description: 'Warn before phase ends',
-        importance: Importance.max,
-        playSound: true,
-        enableVibration: true,
-      ));
-      await android?.createNotificationChannel(const AndroidNotificationChannel(
-        _phaseSwitch,
-        'Phase Switch',
-        description: 'Notify when phase switches',
-        importance: Importance.max,
-        playSound: true,
-        enableVibration: true,
-      ));
-      initialized = await _plugin.initialize(
-        const InitializationSettings(
-          android: AndroidInitializationSettings('@mipmap/ic_launcher'),
-        ),
-        onDidReceiveNotificationResponse: _onResponse,
-        onDidReceiveBackgroundNotificationResponse: reminderTapBackground,
-      );
-    } else if (Platform.isWindows) {
+    if (Platform.isWindows) {
       initialized = await _plugin.initialize(
         const InitializationSettings(
           windows: WindowsInitializationSettings(
@@ -344,27 +318,12 @@ class Reminders implements ReminderSink {
         await apple!.showTest(_testId, title, body);
         return true;
       }
-      final NotificationDetails details;
-      if (_isAndroid) {
-        if (!(await Permission.notification.status).isGranted) return false;
-        details = const NotificationDetails(
-          android: AndroidNotificationDetails(
-            _phaseSwitch,
-            'Phase Switch',
-            channelDescription: 'Notify when phase switches',
-            importance: Importance.max,
-            priority: Priority.high,
-            icon: 'ic_stat_notify',
-          ),
-        );
-      } else if (_isDesktop) {
-        details = const NotificationDetails(
-          windows: WindowsNotificationDetails(),
-          linux: LinuxNotificationDetails(),
-        );
-      } else {
-        return false;
-      }
+      if (_isAndroid) return await showAndroidTest(title, body);
+      if (!_isDesktop) return false;
+      const details = NotificationDetails(
+        windows: WindowsNotificationDetails(),
+        linux: LinuxNotificationDetails(),
+      );
       await _plugin.show(_testId, title, body, details);
       return true;
     } catch (e) {

@@ -320,6 +320,13 @@ AlertSchedule planAlerts(TimerSession session, DateTime now) {
   );
 }
 
+/// What to show at once after [tap] led to [next]: Skip may leave the phase
+/// over and ask for another one.
+Alert? alertAfter(AlertTap tap, TimerSession next, DateTime now) =>
+    tap.action == AlertAction.skip && next.askedPhase != null
+        ? askAlert(next, now)
+        : null;
+
 /// The "Time to ..." alert for a session that is over, to show at once.
 Alert askAlert(TimerSession session, DateTime now) {
   final n = _utc(now);
