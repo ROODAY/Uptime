@@ -78,7 +78,7 @@ Uptime fixes that. Set how long you want to sit and stand (and, if you like, tak
 ## Screenshots
 
 <p align="center">
-  <img src="store/play/screenshots/1-setup.png" width="200" alt="Setting sit and stand durations" />
+  <img src="store/play/screenshots/1-setup.png" width="200" alt="Setting sit and stand durations, and how to be reminded" />
   <img src="store/play/screenshots/2-walk-phase.png" width="200" alt="Optional walk phase" />
   <img src="store/play/screenshots/3-running.png" width="200" alt="Timer running" />
   <img src="store/play/screenshots/4-dark-mode.png" width="200" alt="Dark mode" />
