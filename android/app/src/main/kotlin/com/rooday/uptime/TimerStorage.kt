@@ -1,6 +1,7 @@
 package com.rooday.uptime
 
 import android.content.Context
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -19,6 +20,7 @@ data class TimerState(
  * channel can't interleave a read and a write.
  */
 object TimerStorage {
+    private const val TAG = "TimerStorage"
     private const val FILE = "uptime_timer"
     private const val KEY = "state"
 
@@ -28,6 +30,7 @@ object TimerStorage {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY, null)
             ?.let { parseState(it) }
     } catch (e: Exception) {
+        Log.e(TAG, "Could not read the saved timer", e)
         null
     }
 
@@ -59,8 +62,13 @@ object TimerStorage {
         return try {
             val json = JSONObject(prefs.getString(KEY, null) ?: return false)
             if (parseState(json.toString())?.revision != revision) return false
-            prefs.edit().putString(KEY, json.put("handledMs", atMs).toString()).commit()
+            // The revision matched, so this is not a conflict even if the write fails.
+            if (!prefs.edit().putString(KEY, json.put("handledMs", atMs).toString()).commit()) {
+                Log.e(TAG, "Could not save that an alert was handled")
+            }
+            true
         } catch (e: Exception) {
+            Log.e(TAG, "Could not mark an alert handled", e)
             false
         }
     }
@@ -77,8 +85,9 @@ object TimerStorage {
             .put("session", session ?: JSONObject.NULL)
             .put("schedule", scheduleJson ?: JSONObject.NULL)
             .put("handledMs", handledMs)
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+        val saved = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
             .putString(KEY, json.toString()).commit()
+        if (!saved) Log.e(TAG, "Could not save the timer")
     }
 
     private fun parseState(text: String): TimerState? = try {
@@ -94,6 +103,7 @@ object TimerStorage {
             handledMs = json.getLong("handledMs"),
         )
     } catch (e: JSONException) {
+        Log.e(TAG, "The saved timer is unreadable", e)
         null
     }
 

@@ -8,9 +8,11 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.util.Log
 
 /** Shows the one Uptime alert. Never throws: a missing permission just shows nothing. */
 object AlertNotifier {
+    private const val TAG = "AlertNotifier"
     const val ALERT_ID = 1
     const val TEST_ID = 999
 
@@ -39,7 +41,8 @@ object AlertNotifier {
                 channel(SWITCH, "Phase Switch", "Notify when phase switches", switchVibration)
             )
         } catch (e: Exception) {
-            // The alert is still shown (without sound) if the channel can't be made.
+            // On Android 8+ a notification whose channel doesn't exist is not shown at all.
+            Log.e(TAG, "Could not create the notification channels", e)
         }
     }
 
@@ -79,7 +82,7 @@ object AlertNotifier {
             }
             notify(context, ALERT_ID, builder.build())
         } catch (e: Exception) {
-            // Nothing to show it with; the chain carries on.
+            Log.e(TAG, "Could not show the alert", e)
         }
     }
 
@@ -87,6 +90,7 @@ object AlertNotifier {
         try {
             manager(context).cancel(ALERT_ID)
         } catch (e: Exception) {
+            Log.e(TAG, "Could not clear the alert", e)
         }
     }
 
@@ -102,6 +106,7 @@ object AlertNotifier {
             .build()
         notify(context, TEST_ID, n)
     } catch (e: Exception) {
+        Log.e(TAG, "Could not show the test notification", e)
         false
     }
 
@@ -149,6 +154,7 @@ object AlertNotifier {
     ): PendingIntent {
         val intent = Intent()
             .setClassName(context, BUTTON_RECEIVER)
+            .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
             .putExtra("action", button.id)
             .putExtra("control", alert.control)
             .putExtra("phaseEndMs", alert.phaseEndMs)

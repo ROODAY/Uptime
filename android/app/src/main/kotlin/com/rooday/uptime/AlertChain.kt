@@ -5,23 +5,25 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.util.Log
 
 /**
  * Keeps one alarm set, for the next alert of the saved schedule. When it goes off the next
  * one is set before anything is shown, so a failure while showing can't break the chain.
  */
 object AlertChain {
+    private const val TAG = "AlertChain"
     private const val CHAIN_RECEIVER = "com.rooday.uptime.ChainReceiver"
     private const val ALARM_REQUEST = 1
     private const val NEAR_MS = 10_000L
 
     /** Sets the one alarm, or cancels it if nothing is next. */
-    fun arm(context: Context) {
+    fun arm(context: Context) = synchronized(TimerStorage) {
         arm(context, TimerStorage.read(context), System.currentTimeMillis())
     }
 
     /** Arms first, then marks handled and shows what is due. */
-    fun onAlarm(context: Context) {
+    fun onAlarm(context: Context) = synchronized(TimerStorage) {
         val now = System.currentTimeMillis()
         val state = TimerStorage.read(context)
         arm(context, state, now)
@@ -32,7 +34,7 @@ object AlertChain {
      * Sets the alarm again unless the right one is about to go off or just did. With
      * [showMissed], also shows the latest alert that came due unseen.
      */
-    fun repair(context: Context, showMissed: Boolean) {
+    fun repair(context: Context, showMissed: Boolean) = synchronized(TimerStorage) {
         val now = System.currentTimeMillis()
         val state = TimerStorage.read(context)
         val next = state?.schedule?.nextAfter(now - NEAR_MS)
@@ -59,12 +61,12 @@ object AlertChain {
                     alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
                     return
                 } catch (e: SecurityException) {
-                    // The permission was taken away since the check.
+                    Log.e(TAG, "Exact alarms were refused; using an inexact one", e)
                 }
             }
             alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
         } catch (e: Exception) {
-            // Nothing more can be done here; the next repair tries again.
+            Log.e(TAG, "Could not set the alarm; the next repair tries again", e)
         }
     }
 
@@ -76,7 +78,7 @@ object AlertChain {
                 AlertNotifier.show(context, alert)
             }
         } catch (e: Exception) {
-            // A receiver must never crash.
+            Log.e(TAG, "Could not show the alert", e)
         }
     }
 
