@@ -6,6 +6,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import 'apple_reminders.dart';
 import 'timer/reminder_plan.dart';
 import 'timer/timer_controller.dart';
 
@@ -149,16 +150,21 @@ typedef PermissionState = ({bool notification, bool exactAlarm});
 typedef PermissionReader = Future<PermissionState?> Function();
 
 /// Delivers [Reminder]s: scheduled through the system on Android, by in-app
-/// timers on Windows and Linux. iOS and macOS get no reminders.
+/// timers on Windows and Linux. On macOS and iOS [apple] does it instead, and
+/// [replaceAll] does nothing.
 class Reminders implements ReminderSink {
   Reminders({
     @visibleForTesting Future<void> Function()? initPlatform,
     @visibleForTesting ReminderDelivery? deliver,
     @visibleForTesting PermissionReader? readPermissions,
-  })  : _initPlatformOverride = initPlatform,
+    @visibleForTesting AppleReminders? apple,
+  })  : apple = apple ?? AppleReminders.forPlatform(),
+        _initPlatformOverride = initPlatform,
         _deliverOverride = deliver,
         _readPermissions = readPermissions ?? _readPlatformPermissions;
 
+  /// Null except on macOS and iOS.
+  final AppleReminders? apple;
   final Future<void> Function()? _initPlatformOverride;
   final ReminderDelivery? _deliverOverride;
   final PermissionReader _readPermissions;
@@ -184,7 +190,7 @@ class Reminders implements ReminderSink {
   // Set by every call that asked to clear shown alerts, and cleared once a
   // job has done so. A call that is dropped or overtaken can't lose it.
   bool _clearPending = false;
-  void Function(int amount, int phaseEndMs) _onSnooze = (_, __) {};
+  void Function(int amount, int? phaseEndMs) _onSnooze = (_, __) {};
   void Function() _onOpen = () {};
 
   bool get isReady => _ready;
@@ -193,9 +199,10 @@ class Reminders implements ReminderSink {
   bool get _isDesktop => !kIsWeb && (Platform.isWindows || Platform.isLinux);
 
   /// Never throws. On failure [isReady] stays false and every call to
-  /// [replaceAll] completes without doing anything.
+  /// [replaceAll] completes without doing anything. [onSnooze] gets no
+  /// phaseEndMs from macOS: the delay is for the current phase, even paused.
   Future<void> init({
-    required void Function(int amount, int phaseEndMs) onSnooze,
+    required void Function(int amount, int? phaseEndMs) onSnooze,
     required void Function() onOpen,
   }) async {
     if (_initStarted) return _initDone.future;
@@ -206,6 +213,9 @@ class Reminders implements ReminderSink {
       final override = _initPlatformOverride;
       if (override != null) {
         await override();
+        _ready = true;
+      } else if (apple != null) {
+        await apple!.init(onSnooze: onSnooze, onOpen: onOpen);
         _ready = true;
       } else if (_isAndroid || _isDesktop) {
         await _initPlatform();
@@ -512,10 +522,30 @@ class Reminders implements ReminderSink {
     );
   }
 
+  /// What to tell the user if macOS or iOS won't show reminders, else null.
+  Future<String?> appleProblem() async {
+    final apple = this.apple;
+    if (apple == null) return null;
+    if (_initStarted) await _initDone.future;
+    if (!_ready) return 'Could not initialize notifications.';
+    try {
+      if (await apple.hasPermission()) return null;
+    } catch (e) {
+      _log('check the notification permission', e);
+    }
+    return apple.permissionMessage;
+  }
+
   /// Shows a test alert now. False if it could not be shown.
   Future<bool> showTest() async {
     if (!_ready) return false;
+    const title = 'Test Notification';
+    const body = 'If you see this, notifications are working!';
     try {
+      if (apple != null) {
+        await apple!.showTest(_testId, title, body);
+        return true;
+      }
       final NotificationDetails details;
       if (_isAndroid) {
         if (!(await Permission.notification.status).isGranted) return false;
@@ -537,8 +567,7 @@ class Reminders implements ReminderSink {
       } else {
         return false;
       }
-      await _plugin.show(_testId, 'Test Notification',
-          'If you see this, notifications are working!', details);
+      await _plugin.show(_testId, title, body, details);
       return true;
     } catch (e) {
       _log('show test notification', e);

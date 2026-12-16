@@ -81,9 +81,10 @@ class TimerSession {
   }
 
   /// The session as of [now], or null once [now] is at or past [expiresAt].
-  TimerSession? at(DateTime now) {
+  /// With [expires] false there is no such limit.
+  TimerSession? at(DateTime now, {bool expires = true}) {
     final n = _utcMs(now);
-    final expiry = expiresAt;
+    final expiry = expires ? expiresAt : null;
     if (expiry != null && !n.isBefore(expiry)) return null;
     var s = this;
     while (!s.isPaused && !s.phaseEndsAt!.isAfter(n)) {

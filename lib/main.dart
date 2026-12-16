@@ -16,15 +16,18 @@ import 'timer/timer_store.dart';
 const String _themeModeKey = 'theme_mode';
 
 /// Applies a snooze from a notification button to the running session, in
-/// that session's own unit. Does nothing without a session.
+/// that session's own unit. Does nothing without a session. A null
+/// [phaseEndMs] means the current phase, whichever that is.
 void snoozeRunningSession(
-    TimerController controller, int amount, int phaseEndMs) {
+    TimerController controller, int amount, int? phaseEndMs) {
   final session = controller.session;
   if (session == null) return;
-  controller.snooze(
-    phaseEndMs: phaseEndMs,
-    by: session.settings.units(amount),
-  );
+  final by = session.settings.units(amount);
+  if (phaseEndMs == null) {
+    controller.addTime(by);
+  } else {
+    controller.snooze(phaseEndMs: phaseEndMs, by: by);
+  }
 }
 
 /// Brings the window back from the tray. Safe to call any number of times.
@@ -43,9 +46,13 @@ Future<void> main() async {
     print('[ERROR] Failed to initialize desktop tray: $e');
   }
   final reminders = Reminders();
-  final TimerStore store =
-      InstanceLock.isPrimary ? PrefsTimerStore() : MemoryTimerStore();
-  final controller = TimerController(store: store, reminders: reminders);
+  final TimerStore store = reminders.apple?.store ??
+      (InstanceLock.isPrimary ? PrefsTimerStore() : MemoryTimerStore());
+  final controller = TimerController(
+    store: store,
+    reminders: reminders,
+    follower: reminders.apple,
+  );
   try {
     await controller.load();
   } catch (e) {
@@ -177,7 +184,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
     if (state == AppLifecycleState.resumed) {
-      controller.refresh();
+      controller.appReturned();
       _replanIfPermissionsChanged();
     }
   }
@@ -195,7 +202,8 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     super.didChangeDependencies();
     if (!_didRequestPermissions) {
       _didRequestPermissions = true;
-      _requestNotificationPermission();
+      // macOS and iOS are asked during setup instead.
+      if (widget.reminders.apple == null) _requestNotificationPermission();
     }
   }
 
@@ -220,6 +228,15 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   }
 
   Future<bool> _askForPermissions() async {
+    if (widget.reminders.apple != null) {
+      final problem = await widget.reminders.appleProblem();
+      if (problem != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(problem)),
+        );
+      }
+      return problem == null;
+    }
     // Windows and Linux don't require notification permissions
     if (Platform.isWindows || Platform.isLinux) {
       return true;
@@ -295,6 +312,10 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   }
 
   Future<void> _testNotification() async {
+    if (widget.reminders.apple != null &&
+        !await _requestNotificationPermission()) {
+      return;
+    }
     final sent = await widget.reminders.showTest();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(

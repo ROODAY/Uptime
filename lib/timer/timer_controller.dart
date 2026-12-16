@@ -12,21 +12,51 @@ abstract class ReminderSink {
   Future<void> replaceAll(List<Reminder> reminders, {bool clearShown = true});
 }
 
+enum SessionEvent {
+  /// Started, stopped, skipped or given more time: alerts so far no longer
+  /// apply.
+  changed,
+  paused,
+  resumed,
+
+  /// One or more phases ended by themselves.
+  phaseEnded,
+
+  /// Nothing but the time has changed.
+  tick,
+
+  /// The app came back to the front with a running session.
+  returned,
+}
+
+/// Told about the session as it changes, for platforms whose alerts follow it
+/// (macOS and iOS). Calls are synchronous and in order.
+abstract class SessionFollower {
+  /// [session] is null once stopped.
+  void follow(TimerSession? session, SessionEvent event);
+}
+
 /// The only writer of the session. State changes are synchronous. Saves run
 /// in order on their own queue. Each reminder update starts once its own save
 /// has finished, without waiting for earlier updates, so a slow or stuck sink
 /// call never holds up later saves and the latest call wins.
+///
+/// A follower takes the place of the reminder sink. Sessions then have no 8
+/// hour limit, and are also saved when a phase ends or the app returns.
 class TimerController extends ChangeNotifier {
   TimerController({
     required TimerStore store,
     required ReminderSink reminders,
+    SessionFollower? follower,
     DateTime Function() clock = DateTime.now,
   })  : _store = store,
         _reminders = reminders,
+        _follower = follower,
         _clock = clock;
 
   final TimerStore _store;
   final ReminderSink _reminders;
+  final SessionFollower? _follower;
   final DateTime Function() _clock;
 
   TimerSettings _settings = const TimerSettings();
@@ -39,7 +69,9 @@ class TimerController extends ChangeNotifier {
   TimerSettings get settings => _settings;
 
   /// As of now.
-  TimerSession? get session => _session?.at(_clock());
+  TimerSession? get session => _session?.at(_clock(), expires: _expires);
+
+  bool get _expires => _follower == null;
 
   Duration get remaining => session?.remaining(_clock()) ?? Duration.zero;
 
@@ -65,6 +97,12 @@ class TimerController extends ChangeNotifier {
     }
     if (_disposed) return;
     _settings = settings;
+    if (_follower != null) {
+      _session = stored;
+      _follower.follow(stored, SessionEvent.changed);
+      refresh();
+      return;
+    }
     final now = _clock();
     final current = stored?.at(now);
     // Catching up is not a control: lastControlAt, and so expiry, is kept.
@@ -103,23 +141,25 @@ class TimerController extends ChangeNotifier {
   void start() {
     final now = _clock();
     _session = TimerSession.start(_settings, now);
-    _controlled(now);
+    _controlled(now, SessionEvent.changed);
   }
 
   void stop() {
     _session = null;
     final saved = _save('save session', () => _store.saveSession(null));
     _replaceReminders(const [], after: saved);
+    _follower?.follow(null, SessionEvent.changed);
     _syncTicker();
     notifyListeners();
   }
 
   void skip() => _control((s, now) => s.skip(now));
 
-  void pause() => _control((s, now) => s.pause(now), when: (s) => !s.isPaused);
+  void pause() => _control((s, now) => s.pause(now),
+      when: (s) => !s.isPaused, event: SessionEvent.paused);
 
-  void resume() =>
-      _control((s, now) => s.resume(now), when: (s) => s.isPaused);
+  void resume() => _control((s, now) => s.resume(now),
+      when: (s) => s.isPaused, event: SessionEvent.resumed);
 
   void addTime(Duration by) => _control((s, now) => s.addTime(by, now));
 
@@ -135,9 +175,22 @@ class TimerController extends ChangeNotifier {
   /// Re-evaluates the session as of now, e.g. on app resume. Ends it, with no
   /// reminder update, once it has expired: the final alert must survive.
   void refresh() {
-    _catchUp(_clock());
+    final end = _session?.phaseEndsAt;
+    final s = _catchUp(_clock());
+    if (s != null && s.phaseEndsAt == end) {
+      _follower?.follow(s, SessionEvent.tick);
+    }
     _syncTicker();
     notifyListeners();
+  }
+
+  /// [refresh] for when the app comes back to the front.
+  void appReturned() {
+    refresh();
+    final s = _session;
+    if (_follower == null || s == null || s.isPaused) return;
+    _save('save session', () => _store.saveSession(s));
+    _follower.follow(s, SessionEvent.returned);
   }
 
   /// Runs a control on the session as of now. Does nothing without a session;
@@ -145,6 +198,7 @@ class TimerController extends ChangeNotifier {
   void _control(
     TimerSession Function(TimerSession s, DateTime now) change, {
     bool Function(TimerSession s)? when,
+    SessionEvent event = SessionEvent.changed,
   }) {
     final now = _clock();
     final current = _catchUp(now);
@@ -155,7 +209,7 @@ class TimerController extends ChangeNotifier {
     }
     if (when != null && !when(current)) return;
     _session = change(current, now);
-    _controlled(now);
+    _controlled(now, event);
   }
 
   /// Moves the stored session to [now]. An expired session is cleared and
@@ -163,18 +217,22 @@ class TimerController extends ChangeNotifier {
   TimerSession? _catchUp(DateTime now) {
     final stored = _session;
     if (stored == null) return null;
-    final current = stored.at(now);
+    final current = stored.at(now, expires: _expires);
     _session = current;
     if (current == null) {
       _save('save session', () => _store.saveSession(null));
+    } else if (_follower != null && current.phaseEndsAt != stored.phaseEndsAt) {
+      _save('save session', () => _store.saveSession(current));
+      _follower.follow(current, SessionEvent.phaseEnded);
     }
     return current;
   }
 
-  void _controlled(DateTime now) {
+  void _controlled(DateTime now, SessionEvent event) {
     final s = _session!;
     final saved = _save('save session', () => _store.saveSession(s));
     _replaceReminders(planReminders(s, now), after: saved);
+    _follower?.follow(s, event);
     _syncTicker();
     notifyListeners();
   }
@@ -182,6 +240,7 @@ class TimerController extends ChangeNotifier {
   /// Runs once [after] (default: every save so far) has finished.
   void _replaceReminders(List<Reminder> plan,
       {bool clearShown = true, Future<void>? after}) {
+    if (_follower != null) return;
     final call = (after ?? _saveQueue).then((_) => _guard(
         'update reminders',
         () => _reminders.replaceAll(plan, clearShown: clearShown)));
