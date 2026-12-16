@@ -32,6 +32,9 @@ enum SessionEvent {
 /// Told about the session as it changes, for platforms whose alerts follow it
 /// (macOS and iOS). Calls are synchronous and in order.
 abstract class SessionFollower {
+  /// How its sessions move on when a phase end is noticed late.
+  CatchUp get catchUp;
+
   /// [session] is null once stopped.
   void follow(TimerSession? session, SessionEvent event);
 }
@@ -41,8 +44,8 @@ abstract class SessionFollower {
 /// has finished, without waiting for earlier updates, so a slow or stuck sink
 /// call never holds up later saves and the latest call wins.
 ///
-/// A follower takes the place of the reminder sink. Sessions then have no 8
-/// hour limit, and are also saved when a phase ends or the app returns.
+/// A follower takes the place of the reminder sink and chooses how sessions
+/// catch up. They are then also saved when a phase ends or the app returns.
 class TimerController extends ChangeNotifier {
   TimerController({
     required TimerStore store,
@@ -69,9 +72,9 @@ class TimerController extends ChangeNotifier {
   TimerSettings get settings => _settings;
 
   /// As of now.
-  TimerSession? get session => _session?.at(_clock(), expires: _expires);
+  TimerSession? get session => _session?.at(_clock(), catchUp: _catchUpRule);
 
-  bool get _expires => _follower == null;
+  CatchUp get _catchUpRule => _follower?.catchUp ?? CatchUp.untilExpiry;
 
   Duration get remaining => session?.remaining(_clock()) ?? Duration.zero;
 
@@ -217,7 +220,7 @@ class TimerController extends ChangeNotifier {
   TimerSession? _catchUp(DateTime now) {
     final stored = _session;
     if (stored == null) return null;
-    final current = stored.at(now, expires: _expires);
+    final current = stored.at(now, catchUp: _catchUpRule);
     _session = current;
     if (current == null) {
       _save('save session', () => _store.saveSession(null));

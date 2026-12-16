@@ -19,17 +19,21 @@ class IOSTimerStore extends PrefsTimerStore {
   final DateTime Function() _clock;
   late final Future<void> _imported = _import();
 
+  // What was imported but not saved yet.
+  TimerSettings? _unsavedSettings;
+  TimerSession? _unsavedSession;
+
   @override
   Future<TimerSettings> loadSettings() async {
     await _imported;
-    return super.loadSettings();
+    return _unsavedSettings ?? await super.loadSettings();
   }
 
   /// Null once every phase scheduled at the last save has passed.
   @override
   Future<TimerSession?> loadSession() async {
     await _imported;
-    final session = await super.loadSession();
+    final session = _unsavedSession ?? await super.loadSession();
     if (session == null || session.isPaused) return session;
     var last = session;
     for (var i = 1; i < plannedPhaseCount; i++) {
@@ -40,24 +44,55 @@ class IOSTimerStore extends PrefsTimerStore {
     return null;
   }
 
+  @override
+  Future<void> saveSettings(TimerSettings settings) async {
+    await super.saveSettings(settings);
+    _unsavedSettings = null;
+  }
+
+  /// Also finishes an import that could not be saved earlier, as the old timer
+  /// would otherwise come back on the next launch.
+  @override
+  Future<void> saveSession(TimerSession? session) async {
+    final settings = _unsavedSettings;
+    if (settings != null) await saveSettings(settings);
+    await super.saveSession(session);
+    if (_unsavedSession == null) return;
+    _unsavedSession = null;
+    await _clearOld();
+  }
+
   Future<void> _import() async {
+    final TimerSession session;
     try {
-      try {
-        final old = await IOSTimerState.load();
-        if (old != null) {
-          final session = _convert(old);
-          await saveSettings(session.settings);
-          await saveSession(session);
-        }
-      } catch (e) {
-        // ignore: avoid_print
-        print('[ERROR] Failed to import the saved timer: $e');
-      }
+      final old = await IOSTimerState.load();
+      if (old == null) return _clearOld(); // Missing or unreadable.
+      session = _convert(old);
+    } catch (e) {
+      _log('read the old timer', e);
+      return _clearOld();
+    }
+    // As when saved: developer options are not kept in settings.
+    _unsavedSettings = session.settings.copyWith(useSeconds: false);
+    _unsavedSession = session;
+    try {
+      await saveSession(session);
+    } catch (e) {
+      _log('import the old timer', e);
+    }
+  }
+
+  Future<void> _clearOld() async {
+    try {
       await IOSTimerState.clear();
     } catch (e) {
-      // ignore: avoid_print
-      print('[ERROR] Failed to clear the imported timer: $e');
+      _log('clear the old timer', e);
     }
+  }
+
+  void _log(String what, Object e) {
+    // ignore: avoid_print
+    print('[ERROR] Failed to $what: $e');
   }
 
   static TimerSession _convert(IOSTimerState old) {

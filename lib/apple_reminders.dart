@@ -91,6 +91,10 @@ class MacOSSessionReminders extends AppleReminders {
   @override
   final TimerStore store = MacOSTimerStore();
 
+  /// The Mac may have slept: nobody was there for the phases missed.
+  @override
+  CatchUp get catchUp => CatchUp.onePhase;
+
   @override
   String get permissionMessage =>
       'Enable Uptime in System Settings → Notifications for reminders.';
@@ -168,6 +172,10 @@ class IOSSessionReminders extends AppleReminders {
 
   @override
   final TimerStore store;
+
+  /// iOS has already shown the alerts of the phases missed.
+  @override
+  CatchUp get catchUp => CatchUp.everyPhase;
 
   @override
   String get permissionMessage =>
@@ -251,7 +259,7 @@ class IOSSessionReminders extends AppleReminders {
   void _delay(NotificationResponse response, int amount) {
     // The app may have been suspended: catch up before checking the phase.
     // Null while paused.
-    final end = _session?.at(_clock(), expires: false)?.phaseEndsAt;
+    final end = _session?.at(_clock(), catchUp: catchUp)?.phaseEndsAt;
     if (end != null && isWarningFor(response, end)) {
       _onSnooze(amount, end.millisecondsSinceEpoch);
     }

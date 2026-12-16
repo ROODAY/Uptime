@@ -18,6 +18,25 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 const channel = MethodChannel('dexterous.com/flutter/local_notifications');
 
+class FailingIOSStore extends IOSTimerStore {
+  FailingIOSStore({this.settings = false, this.session = false});
+
+  bool settings;
+  bool session;
+
+  @override
+  Future<void> saveSettings(TimerSettings value) async {
+    if (settings) throw Exception('disk full');
+    return super.saveSettings(value);
+  }
+
+  @override
+  Future<void> saveSession(TimerSession? value) async {
+    if (session) throw Exception('disk full');
+    return super.saveSession(value);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final messenger =
@@ -84,10 +103,10 @@ void main() {
   }
 
   /// Opens the app the way main() does.
-  Future<void> open(AppleReminders apple) async {
+  Future<void> open(AppleReminders apple, [TimerStore? store]) async {
     reminders = Reminders(apple: apple);
     controller = TimerController(
-      store: apple.store,
+      store: store ?? apple.store,
       reminders: reminders,
       follower: apple,
       clock: () => now,
@@ -107,10 +126,10 @@ void main() {
     return open(MacOSSessionReminders(clock: () => now));
   }
 
-  Future<void> openIOS() {
+  Future<void> openIOS([TimerStore? store]) {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     IOSFlutterLocalNotificationsPlugin.registerWith();
-    return open(IOSSessionReminders(clock: () => now));
+    return open(IOSSessionReminders(clock: () => now), store);
   }
 
   Future<void> start([TimerSettings settings = const TimerSettings()]) async {
@@ -206,11 +225,11 @@ void main() {
         await openApp();
         await start();
         await pass(const Duration(hours: 9, minutes: 10));
-        expect(controller.session!.phase, Phase.sit);
-        expect(controller.remaining, minute * 20);
+        final left = minute * (name == 'macOS' ? 30 : 20);
+        expect(controller.remaining, left);
         controller.addTime(minute);
         await settle();
-        expect(controller.remaining, minute * 21);
+        expect(controller.remaining, left + minute);
         expect([...titles('show'), ...titles('zonedSchedule')],
             isNot(contains('Uptime has stopped')));
       });
@@ -291,12 +310,40 @@ void main() {
       expect(of('show'), isEmpty);
     });
 
-    test('several missed phases give one switch alert', () async {
+    for (final wake in [59, 70]) {
+      test('asleep from minute 25 to $wake: one phase on, in full, one alert',
+          () async {
+        await openMacOS();
+        await start();
+        await pass(minute * 25);
+        calls.clear();
+        now = now.add(minute * (wake - 25));
+        // Reading it first changes nothing.
+        for (var i = 0; i < 2; i++) {
+          expect(controller.session!.phase, Phase.stand);
+          expect(controller.remaining, minute * 30);
+        }
+        await pass(Duration.zero);
+        await pass(const Duration(seconds: 1));
+        expect(controller.session!.phase, Phase.stand);
+        expect(controller.remaining, const Duration(minutes: 29, seconds: 59));
+        expect(titles('show'), ['Phase switched']);
+        expect(of('show').single.arguments['body'], "It's time to Stand!");
+      });
+    }
+
+    test('phases ended by a late tick alert once each and lose no more than that',
+        () async {
       await openMacOS();
-      await start();
-      await pass(minute * 70);
-      expect(titles('show'), ['Phase switched']);
-      expect(of('show').single.arguments['body'], "It's time to Sit!");
+      await start(const TimerSettings(warningEnabled: false));
+      final begun = now;
+      for (var i = 1; i <= 4; i++) {
+        await pass(minute * 30);
+        await pass(const Duration(milliseconds: 300));
+        expect(of('show'), hasLength(i));
+      }
+      expect(controller.session!.phaseEndsAt!.difference(begun),
+          lessThan(const Duration(minutes: 150, seconds: 2)));
     });
 
     test('skip, add time and stop clear alerts and show no switch', () async {
@@ -349,7 +396,7 @@ void main() {
       now = now.add(minute * 5);
       await delay(second);
       expect(controller.session!.phase, Phase.stand);
-      expect(controller.remaining, minute * 29);
+      expect(controller.remaining, minute * 30);
     });
 
     test('Delay works while paused and after resuming', () async {
@@ -644,6 +691,38 @@ void main() {
       await openIOS();
       expect(controller.session!.isPaused, isTrue);
       expect(controller.remaining, minute * 9);
+    });
+
+    for (final what in ['settings', 'session']) {
+      test('a failed $what save still uses the timer and keeps it for next time',
+          () async {
+        await saveOld();
+        await openIOS(FailingIOSStore(
+            settings: what == 'settings', session: what == 'session'));
+        expect(controller.remaining, minute * 10);
+        expect(controller.settings.sitMinutes, 45);
+        expect(await IOSTimerState.load(), isNotNull);
+        controller.dispose();
+        await openIOS();
+        expect(controller.remaining, minute * 10);
+        expect(controller.settings.sitMinutes, 45);
+        expect(await IOSTimerState.load(), isNull);
+      });
+    }
+
+    test('a later save finishes a failed import, so it does not come back',
+        () async {
+      await saveOld();
+      final store = FailingIOSStore(settings: true);
+      await openIOS(store);
+      store.settings = false;
+      controller.stop();
+      await settle();
+      expect(await IOSTimerState.load(), isNull);
+      controller.dispose();
+      await openIOS();
+      expect(controller.session, isNull);
+      expect(controller.settings.sitMinutes, 45);
     });
 
     test('unreadable data is ignored and cleared', () async {
