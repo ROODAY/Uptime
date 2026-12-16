@@ -908,20 +908,7 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
           ],
-          if (exactAlarm.supported) ...[
-            const Divider(),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: Text(
-                'Reminders',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-            _ExactAlarmTile(exactAlarm: exactAlarm),
-          ],
+          if (exactAlarm.supported) _ExactAlarmSection(exactAlarm: exactAlarm),
           const Divider(),
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
@@ -971,18 +958,19 @@ class SettingsScreen extends StatelessWidget {
 }
 
 /// Whether Android lets Uptime set exact alarms, checked again when the app
-/// returns from Android's setting.
-class _ExactAlarmTile extends StatefulWidget {
-  const _ExactAlarmTile({required this.exactAlarm});
+/// returns from Android's setting. Empty where there is no such setting.
+class _ExactAlarmSection extends StatefulWidget {
+  const _ExactAlarmSection({required this.exactAlarm});
 
   final ExactAlarm exactAlarm;
 
   @override
-  State<_ExactAlarmTile> createState() => _ExactAlarmTileState();
+  State<_ExactAlarmSection> createState() => _ExactAlarmSectionState();
 }
 
-class _ExactAlarmTileState extends State<_ExactAlarmTile>
+class _ExactAlarmSectionState extends State<_ExactAlarmSection>
     with WidgetsBindingObserver {
+  bool _hasSetting = false;
   bool? _granted;
 
   @override
@@ -1005,6 +993,9 @@ class _ExactAlarmTileState extends State<_ExactAlarmTile>
 
   Future<void> _refresh() async {
     try {
+      final hasSetting = await widget.exactAlarm.hasSetting();
+      if (mounted) setState(() => _hasSetting = hasSetting);
+      if (!hasSetting) return;
       final granted = await widget.exactAlarm.isGranted();
       if (mounted) setState(() => _granted = granted);
     } catch (e) {
@@ -1022,13 +1013,34 @@ class _ExactAlarmTileState extends State<_ExactAlarmTile>
 
   @override
   Widget build(BuildContext context) {
+    if (!_hasSetting) return const SizedBox.shrink();
     final granted = _granted;
-    return ListTile(
-      title: const Text('Reminders on time'),
-      subtitle: granted == null
-          ? null
-          : Text(granted ? 'On' : 'Off: reminders may be late'),
-      onTap: _open,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Divider(),
+        // Read out apart from the line below it, as the other headings are.
+        Semantics(
+          container: true,
+          child: const Padding(
+            padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Text(
+              'Reminders',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ),
+        ListTile(
+          title: const Text('Reminders on time'),
+          subtitle: granted == null
+              ? null
+              : Text(granted ? 'On' : 'Off: reminders may be late'),
+          onTap: _open,
+        ),
+      ],
     );
   }
 }

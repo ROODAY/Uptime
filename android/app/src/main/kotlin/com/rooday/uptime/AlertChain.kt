@@ -61,7 +61,8 @@ object AlertChain {
         val state = TimerStorage.read(context)
         val plan = planRepair(
             alarm = if (alarmExists(context)) TimerStorage.alarm(context) else null,
-            nextMs = state?.schedule?.nextAfter(now),
+            nextMs = nextAlert(state, now),
+            handledMs = state?.handledMs,
             nowMs = now,
             exactAllowed = exactAllowed(context),
             exactJustAllowed = exactJustAllowed,
@@ -69,12 +70,18 @@ object AlertChain {
         )
         if (plan.arm) arm(context, state, now)
         if (plan.deliver) deliver(context, state, now)
+        if (plan.forgetHandled && state != null) {
+            TimerStorage.markHandled(context, state.revision, now)
+        }
     }
+
+    private fun nextAlert(state: TimerState?, now: Long) =
+        state?.schedule?.nextAfter(now, state.handledMs)
 
     /** Sets the one alarm, or cancels it if nothing is next. */
     private fun arm(context: Context, state: TimerState?, now: Long) {
         try {
-            TimerStorage.saveAlarm(context, setAlarm(context, state?.schedule?.nextAfter(now)))
+            TimerStorage.saveAlarm(context, setAlarm(context, nextAlert(state, now)))
         } catch (e: Exception) {
             Log.e(TAG, "Could not set the alarm; the next repair tries again", e)
             TimerStorage.saveAlarm(context, null)

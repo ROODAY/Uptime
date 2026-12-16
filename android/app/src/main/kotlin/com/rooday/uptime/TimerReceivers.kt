@@ -15,18 +15,27 @@ class ChainReceiver : BroadcastReceiver() {
             null -> AlertChain.onAlarm(context)
             AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED ->
                 AlertChain.repair(context, showMissed = false, exactJustAllowed = true)
+            // Sent for small automatic corrections too.
+            Intent.ACTION_TIME_CHANGED -> AlertChain.repair(context, showMissed = false)
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 AlertChain.repair(context, showMissed = true)
-                if (TimerStorage.read(context) == null) {
-                    val pending = goAsync()
-                    BackgroundTimer.takeOver(context) { pending.finish() }
-                }
+                takeOverIfNeeded(context)
             }
             Intent.ACTION_BOOT_COMPLETED,
             "android.intent.action.QUICKBOOT_POWERON",
             "com.htc.intent.action.QUICKBOOT_POWERON",
-            -> AlertChain.repair(context, showMissed = !afterForceStop(context))
+            -> {
+                AlertChain.repair(context, showMissed = !afterForceStop(context))
+                takeOverIfNeeded(context)
+            }
         }
+    }
+
+    /** After an update; on a restart too, in case it failed then. */
+    private fun takeOverIfNeeded(context: Context) {
+        if (TimerStorage.read(context) != null) return
+        val pending = goAsync()
+        BackgroundTimer.takeOver(context) { pending.finish() }
     }
 
     /**

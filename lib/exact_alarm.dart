@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'android_timer.dart';
+
 const String _explainedKey = 'exact_alarm_explained';
 
 /// Android's exact alarm permission, asked about once. Without it Android may
@@ -12,15 +14,17 @@ class ExactAlarm {
   ExactAlarm({
     Future<bool> Function()? isGranted,
     Future<void> Function()? openSettings,
+    Future<bool> Function()? hasSetting,
     @visibleForTesting bool? supported,
   })  : _isGranted = isGranted ?? (() => Permission.scheduleExactAlarm.isGranted),
-        // request() opens Android's own page for this permission.
-        _openSettings =
-            openSettings ?? (() => Permission.scheduleExactAlarm.request()),
+        // Not permission_handler's request(): that does nothing once granted.
+        _openSettings = openSettings ?? openExactAlarmSetting,
+        _hasSetting = hasSetting ?? hasExactAlarmSetting,
         supported = supported ?? (!kIsWeb && Platform.isAndroid);
 
   final Future<bool> Function() _isGranted;
   final Future<void> Function() _openSettings;
+  final Future<bool> Function() _hasSetting;
 
   /// Android only.
   final bool supported;
@@ -59,6 +63,9 @@ class ExactAlarm {
   Future<bool> isGranted() => _isGranted();
 
   Future<void> openSettings() => _openSettings();
+
+  /// False before Android 12: always allowed, with nothing to open.
+  Future<bool> hasSetting() async => supported && await _hasSetting();
 }
 
 void _log(String what, Object e) {

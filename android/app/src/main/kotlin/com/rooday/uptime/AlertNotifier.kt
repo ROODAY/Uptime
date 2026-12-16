@@ -172,8 +172,9 @@ object AlertNotifier {
     }
 
     /**
-     * The tap time is left out: the receiver adds it. The data makes the intent this alert's
-     * own; otherwise a newer alert would change what a button still on screen sends.
+     * The tap time is left out: the receiver adds it. The data makes the intent this button's
+     * and this alert's own; otherwise a newer alert would change what a button still on screen
+     * sends. A warning and the phase-over alert after it differ only in their buttons.
      */
     private fun buttonIntent(
         context: Context,
@@ -182,7 +183,9 @@ object AlertNotifier {
         alert: Alert,
     ): PendingIntent {
         val intent = Intent(context, ButtonReceiver::class.java)
-            .setData(Uri.fromParts("uptime", "${alert.control}/${alert.phaseEndMs}", null))
+            .setData(
+                Uri.fromParts("uptime", "${button.id}/${alert.control}/${alert.phaseEndMs}", null)
+            )
             .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
             .putExtra(EXTRA_ACTION, button.id)
             .putExtra(EXTRA_CONTROL, alert.control)

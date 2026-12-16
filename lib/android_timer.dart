@@ -131,6 +131,15 @@ Future<void> repairAndroidReminders() async {
   }
 }
 
+/// Whether Android has a page for exact alarms. Before Android 12 there is
+/// none, and they are always allowed.
+Future<bool> hasExactAlarmSetting() async =>
+    await _channel.invokeMethod<bool>('hasExactAlarmSetting') ?? false;
+
+/// Opens Android's exact alarm page for Uptime, whether or not it is allowed.
+Future<void> openExactAlarmSetting() =>
+    _channel.invokeMethod<void>('openExactAlarmSetting');
+
 /// Shows a test alert now. False if it could not be shown.
 Future<bool> showAndroidTest(String title, String body) async =>
     await _channel

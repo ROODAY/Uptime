@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:Uptime/exact_alarm.dart';
 import 'package:Uptime/main.dart';
 import 'package:Uptime/reminders.dart';
@@ -17,6 +19,7 @@ class FakeSink implements ReminderSink {
 }
 
 const _permissionChannel = MethodChannel('flutter.baseflow.com/permissions/methods');
+const _timerChannel = MethodChannel('com.rooday.uptime/timer');
 
 const _title = 'Reminders on time';
 const _text =
@@ -31,8 +34,10 @@ void main() {
   late bool notificationsGranted;
   late ExactAlarm exactAlarm;
 
-  ExactAlarm make({bool supported = true}) => ExactAlarm(
+  ExactAlarm make({bool supported = true, bool hasSetting = true}) =>
+      ExactAlarm(
         supported: supported,
+        hasSetting: () async => hasSetting,
         isGranted: () async => granted,
         openSettings: () async => opened++,
       );
@@ -239,6 +244,18 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('a permission channel that throws never stops Start',
+        (tester) async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_permissionChannel,
+              (call) async => throw PlatformException(code: 'broken'));
+      await open(tester);
+      await tap(tester, 'Start');
+      expect(tester.takeException(), isNull);
+      expect(controller.session, isNotNull);
+      await close(tester);
+    });
+
     testWidgets('shows nothing off Android', (tester) async {
       await open(tester, alarm: make(supported: false));
       await tap(tester, 'Start');
@@ -276,6 +293,37 @@ void main() {
       await store.saveSession(TimerSession.start(const TimerSettings(), now));
       await open(tester);
       expect(find.text(_title), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('Stop and Start while the notification request is pending',
+        (tester) async {
+      // As the plugin does: a second request fails while one is pending.
+      final answer = Completer<Map<int, int>>();
+      var requests = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_permissionChannel, (call) async {
+        if (call.method != 'requestPermissions') return null;
+        if (requests++ > 0) {
+          throw PlatformException(code: 'already running');
+        }
+        return answer.future;
+      });
+      await store.saveSession(TimerSession.start(const TimerSettings(), now));
+      await open(tester);
+      expect(find.text(_title), findsNothing);
+      await tap(tester, 'Stop');
+      expect(controller.session, isNull);
+      await tap(tester, 'Start');
+      expect(requests, 2);
+      expect(controller.session, isNotNull);
+      expect(find.text(_title), findsOneWidget);
+      await tap(tester, 'Not now');
+      answer.complete({17: 1});
+      await tester.pumpAndSettle();
+      expect(find.text(_title), findsNothing);
+      expect(tester.takeException(), isNull);
+      expect(controller.session, isNotNull);
       await close(tester);
     });
 
@@ -327,6 +375,41 @@ void main() {
       await open(tester);
       await openSettings(tester);
       expect(find.text('On'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('tapping it while On opens the setting', (tester) async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(_permissionChannel, (call) async {
+        if (call.method == 'checkPermissionStatus') return 1;
+        return {for (final p in call.arguments as List) p as int: 1};
+      });
+      messenger.setMockMethodCallHandler(_timerChannel, (call) async {
+        calls.add(call.method);
+        return call.method == 'hasExactAlarmSetting' ? true : null;
+      });
+      addTearDown(
+          () => messenger.setMockMethodCallHandler(_timerChannel, null));
+      // The real one, down to the channels.
+      await open(tester, alarm: ExactAlarm(supported: true));
+      await openSettings(tester);
+      expect(find.text('On'), findsOneWidget);
+      calls.clear();
+      await tester.tap(find.text(_title));
+      await tester.pump();
+      expect(calls, ['openExactAlarmSetting']);
+      await close(tester);
+    });
+
+    testWidgets('is absent where Android has no such setting',
+        (tester) async {
+      granted = true;
+      await open(tester, alarm: make(hasSetting: false));
+      await openSettings(tester);
+      expect(find.text('Reminders'), findsNothing);
+      expect(find.text(_title), findsNothing);
       await close(tester);
     });
 

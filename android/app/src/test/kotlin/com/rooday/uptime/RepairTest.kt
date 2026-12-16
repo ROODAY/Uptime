@@ -14,7 +14,8 @@ class RepairTest {
         exactAllowed: Boolean = true,
         exactJustAllowed: Boolean = false,
         showMissed: Boolean = false,
-    ) = planRepair(alarm, nextMs, now, exactAllowed, exactJustAllowed, showMissed)
+        handledMs: Long? = null,
+    ) = planRepair(alarm, nextMs, handledMs, now, exactAllowed, exactJustAllowed, showMissed)
 
     @Test fun `an alarm about to go off is left alone`() {
         assertEquals(Repair(arm = false, deliver = false), plan(SetAlarm(soon, true), soon))
@@ -48,6 +49,29 @@ class RepairTest {
         assertEquals(arm, plan(exact, later, exactJustAllowed = true))
         assertEquals(arm, plan(SetAlarm(soon, true), soon, exactAllowed = false))
         assertEquals(arm, plan(SetAlarm(soon, true), soon, exactJustAllowed = true))
+    }
+
+    @Test fun `a clock moved back sets the alarm on the new time`() {
+        // The alarm set and the last alert are both hours ahead now.
+        val ahead = now + 7_200_000
+        assertEquals(
+            Repair(arm = true, deliver = false, forgetHandled = true),
+            plan(SetAlarm(ahead, true), later, handledMs = ahead - 300_000),
+        )
+        assertEquals(
+            Repair(arm = true, deliver = false, forgetHandled = true),
+            plan(SetAlarm(ahead, true), soon, handledMs = ahead - 300_000),
+        )
+    }
+
+    @Test fun `a small correction changes nothing that is set or shown`() {
+        val quiet = Repair(arm = true, deliver = false)
+        assertEquals(quiet, plan(SetAlarm(later, true), later, handledMs = now + 2_000))
+        assertEquals(quiet, plan(SetAlarm(later, true), later, handledMs = now - 2_000))
+        assertEquals(
+            Repair(arm = false, deliver = false),
+            plan(SetAlarm(soon, true), soon, handledMs = now - 300_000),
+        )
     }
 
     @Test fun `a restart shows what was missed`() {

@@ -1,7 +1,8 @@
 package com.rooday.uptime
 
 // Plain Kotlin on purpose (no Android or org.json types), so JUnit can test it. The rules
-// mirror lib/timer/alert_schedule.dart: Dart plans the schedule, this only walks it.
+// mirror lib/timer/alert_schedule.dart, except that small clock corrections are handled only
+// here: Dart plans the schedule, this only walks it.
 
 data class AlertButton(val id: String, val label: String)
 
@@ -38,7 +39,8 @@ data class Alert(
 /** The alarm last set. It may have gone off or been lost since. */
 data class SetAlarm(val atMs: Long, val exact: Boolean)
 
-data class Repair(val arm: Boolean, val deliver: Boolean)
+/** [forgetHandled]: the handled time is from before the clock moved back; make it now. */
+data class Repair(val arm: Boolean, val deliver: Boolean, val forgetHandled: Boolean = false)
 
 /**
  * What to do to get the chain going again: set the alarm, and show the latest alert that is due
@@ -48,10 +50,14 @@ data class Repair(val arm: Boolean, val deliver: Boolean)
  * Android drops exact alarms when they are no longer allowed, so with [exactJustAllowed] too an
  * exact one is gone. An alert whose alarm is still to come, only late, must not be skipped. One
  * whose alarm was lost stays missed, unless [showMissed].
+ *
+ * If the clock moved back, [alarm] may be far ahead; it is then set again for [nextMs]. A
+ * [handledMs] far ahead must go, or it would hide an alert once the time gets near it.
  */
 fun planRepair(
     alarm: SetAlarm?,
     nextMs: Long?,
+    handledMs: Long?,
     nowMs: Long,
     exactAllowed: Boolean,
     exactJustAllowed: Boolean,
@@ -62,10 +68,24 @@ fun planRepair(
     val aboutToGoOff = pending != null && pending.atMs == nextMs &&
         nextMs <= nowMs + NEAR_MS && pending.exact == exactAllowed
     val late = pending != null && pending.atMs <= nowMs
-    return Repair(arm = !aboutToGoOff, deliver = showMissed || late)
+    return Repair(
+        arm = !aboutToGoOff,
+        deliver = showMissed || late,
+        forgetHandled = handledMs != null && handledBy(nowMs, handledMs) == null,
+    )
 }
 
 private const val NEAR_MS = 10_000L
+
+/**
+ * A clock set back by no more than this is a small correction: what was shown stays shown, even
+ * if its time comes again. Set back further, alerts follow the new time.
+ */
+private const val CORRECTION_MS = 60_000L
+
+/** [handledMs], or null if it no longer counts because the clock moved back. */
+private fun handledBy(nowMs: Long, handledMs: Long): Long? =
+    handledMs.takeIf { it <= nowMs + CORRECTION_MS }
 
 /**
  * The alerts to come: some once, then some that go round for ever. Repetition `k >= 0` of a
@@ -80,10 +100,10 @@ data class AlertSchedule(
 ) {
     /**
      * Latest alert due after [handledMs] and by [nowMs] that has not gone stale. A
-     * [handledMs] after [nowMs] (the clock moved back) is ignored.
+     * [handledMs] well after [nowMs] (the clock moved back) is ignored.
      */
     fun due(nowMs: Long, handledMs: Long): Alert? {
-        val from = if (handledMs > nowMs) null else handledMs
+        val from = handledBy(nowMs, handledMs)
         val found = mutableListOf<Alert>()
         for (a in once) {
             if (a.atMs <= nowMs && (from == null || a.atMs > from)) found.add(a)
@@ -99,15 +119,19 @@ data class AlertSchedule(
         return found.sortedByDescending { it.atMs }.firstOrNull { !it.staleAt(nowMs) }
     }
 
-    /** The first alert time after [nowMs], or null if there is none. */
-    fun nextAfter(nowMs: Long): Long? {
+    /**
+     * The first alert time after [nowMs], or null if there is none. One already handled before a
+     * small correction of the clock is passed over.
+     */
+    fun nextAfter(nowMs: Long, handledMs: Long = nowMs): Long? {
+        val from = maxOf(nowMs, handledBy(nowMs, handledMs) ?: nowMs)
         var best: Long? = null
         for (a in once) {
-            if (a.atMs > nowMs && (best == null || a.atMs < best)) best = a.atMs
+            if (a.atMs > from && (best == null || a.atMs < best)) best = a.atMs
         }
         if (periodMs > 0) {
             for (a in repeating) {
-                val k = if (a.atMs > nowMs) 0L else (nowMs - a.atMs) / periodMs + 1
+                val k = if (a.atMs > from) 0L else (from - a.atMs) / periodMs + 1
                 val t = a.atMs + periodMs * k
                 if (best == null || t < best) best = t
             }

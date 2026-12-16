@@ -9,7 +9,11 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         AlertNotifier.createChannels(applicationContext)
-        timerChannel = TimerChannel(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        timerChannel = TimerChannel(
+            applicationContext,
+            flutterEngine.dartExecutor.binaryMessenger,
+            openPage = { startActivity(it) },
+        )
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
