@@ -299,7 +299,7 @@ void main() {
             const Duration(minutes: 5);
         if (first ? warn.isAfter(t0) : long) expected.add(warn);
         expected.add(end);
-        s = s.at(end, catchUp: CatchUp.everyPhase)!;
+        s = s.at(end, catchUp: CatchUp.everyPhase);
         first = false;
       }
       final p = planAlerts(start, t0);

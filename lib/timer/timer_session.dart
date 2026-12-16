@@ -10,10 +10,7 @@ DateTime _utcMs(DateTime t) =>
 
 /// What becomes of a session once its phase end has passed.
 enum CatchUp {
-  /// Every missed phase is replayed, until the session expires.
-  untilExpiry,
-
-  /// Every missed phase is replayed, without a limit.
+  /// Every missed phase is replayed.
   everyPhase,
 
   /// Only the next phase follows, in full from now.
@@ -23,7 +20,8 @@ enum CatchUp {
 /// A running or paused sit/stand/walk session. Pure value: callers pass `now`.
 @immutable
 class TimerSession {
-  static const Duration idleLimit = Duration(hours: 8);
+  /// alpha.8 ended a session this long after its last control.
+  static const Duration _alpha8Limit = Duration(hours: 8);
 
   const TimerSession._({
     required this.settings,
@@ -83,9 +81,6 @@ class TimerSession {
 
   bool get isPaused => phaseEndsAt == null;
 
-  /// Null when paused: a paused session never expires.
-  DateTime? get expiresAt => isPaused ? null : lastControlAt.add(idleLimit);
-
   /// [askedPhase], else the normal next phase.
   Phase get upcomingPhase => _upcoming.$1;
 
@@ -135,14 +130,11 @@ class TimerSession {
   /// Time in the phase so far, including time over.
   Duration spent(DateTime now) => phaseSpan + over(now) - remaining(now);
 
-  /// The session as of [now], or null once [now] is at or past [expiresAt]
-  /// if [catchUp] is [CatchUp.untilExpiry]. Confirming sessions never leave a
-  /// phase by themselves.
-  TimerSession? at(DateTime now, {CatchUp catchUp = CatchUp.untilExpiry}) {
+  /// The session as of [now]. Confirming sessions never leave a phase by
+  /// themselves.
+  TimerSession at(DateTime now, {CatchUp catchUp = CatchUp.everyPhase}) {
     if (settings.confirmSwitches) return this;
     final n = _utcMs(now);
-    final expiry = catchUp == CatchUp.untilExpiry ? expiresAt : null;
-    if (expiry != null && !n.isBefore(expiry)) return null;
     var s = this;
     if (catchUp == CatchUp.onePhase) {
       final overdue = !isPaused && !phaseEndsAt!.isAfter(n);
@@ -239,8 +231,6 @@ class TimerSession {
     );
   }
 
-  TimerSession skip(DateTime now) => switchPhase(now);
-
   TimerSession pause(DateTime now) {
     if (isPaused) return this;
     final n = _utcMs(now);
@@ -275,19 +265,26 @@ class TimerSession {
     );
   }
 
-  /// The same session with other settings. Not a control.
-  TimerSession withSettings(TimerSettings settings) => TimerSession._(
-        settings: settings,
-        phase: phase,
-        walkCycles: walkCycles,
-        phaseEndsAt: phaseEndsAt,
-        pausedRemaining: pausedRemaining,
-        lastControlAt: lastControlAt,
-        controls: controls,
-        phaseSpan: phaseSpan,
-        askedPhase: askedPhase,
-        askedCycles: askedCycles,
-      );
+  /// The same session with other settings. Not a control. Without confirming
+  /// there is no time over and no asked phase, so those are dropped.
+  TimerSession withSettings(TimerSettings settings) {
+    final confirms = settings.confirmSwitches;
+    final paused = pausedRemaining;
+    return TimerSession._(
+      settings: settings,
+      phase: phase,
+      walkCycles: walkCycles,
+      phaseEndsAt: phaseEndsAt,
+      pausedRemaining: !confirms && paused != null && paused.isNegative
+          ? Duration.zero
+          : paused,
+      lastControlAt: lastControlAt,
+      controls: controls,
+      phaseSpan: phaseSpan,
+      askedPhase: confirms ? askedPhase : null,
+      askedCycles: confirms ? askedCycles : null,
+    );
+  }
 
   Map<String, Object?> toJson() => {
         'version': 2,
@@ -369,6 +366,17 @@ class TimerSession {
     );
   }
 
+  /// Reads JSON without `version`, as alpha.8 saved it: an automatic session.
+  /// Throws [FormatException] like [TimerSession.fromJson].
+  factory TimerSession.fromUnversioned(Map<String, Object?> json) {
+    final settings = json['settings'];
+    return TimerSession.fromJson({
+      ...json,
+      if (settings is Map<String, Object?>)
+        'settings': {...settings, 'confirmSwitches': false},
+    });
+  }
+
   /// Reads a session saved by alpha.8 (JSON without `version`). Null when it
   /// had expired by [now]. Missed phases are replayed under the automatic rules,
   /// then the session is returned confirming. Throws [FormatException] like
@@ -377,10 +385,11 @@ class TimerSession {
     if (json.containsKey('version')) {
       throw const FormatException('not an alpha.8 session');
     }
-    final old = TimerSession.fromJson(json);
-    final expiry = old.expiresAt;
-    if (expiry != null && !_utcMs(now).isBefore(expiry)) return null;
-    final replayed = old.at(now, catchUp: CatchUp.everyPhase)!;
+    final old = TimerSession.fromUnversioned(json);
+    final expired = !old.isPaused &&
+        !_utcMs(now).isBefore(old.lastControlAt.add(_alpha8Limit));
+    if (expired) return null;
+    final replayed = old.at(now);
     return replayed.withSettings(
         replayed.settings.copyWith(confirmSwitches: true));
   }

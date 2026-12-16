@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:Uptime/apple_reminders.dart';
 import 'package:Uptime/apple_timer_stores.dart';
@@ -113,7 +114,9 @@ void main() {
     );
     await controller.load();
     await reminders.init(
-      onSnooze: (amount, phaseEndMs) =>
+      onTap: (_) => fail('Apple alerts have no taps'),
+      onAppleDelay: (amount) => snoozeRunningSession(controller, amount, null),
+      onAppleSnooze: (amount, phaseEndMs) =>
           snoozeRunningSession(controller, amount, phaseEndMs),
       onOpen: () {},
     );
@@ -350,7 +353,7 @@ void main() {
       await openMacOS();
       await start();
       for (final change in [
-        controller.skip,
+        controller.switchPhase,
         () => controller.addTime(minute * 5),
         controller.stop,
       ]) {
@@ -524,7 +527,7 @@ void main() {
       await openIOS();
       await start();
       for (final change in [
-        controller.skip,
+        controller.switchPhase,
         () => controller.addTime(minute * 5),
       ]) {
         calls.clear();
@@ -634,6 +637,42 @@ void main() {
     });
   });
 
+  group('an iOS session saved by alpha.8', () {
+    Future<void> saveOld(Map<String, Object?> changes) async {
+      final json = TimerSession.start(
+              const TimerSettings(confirmSwitches: false), now)
+          .toJson()
+        ..addAll(changes);
+      for (final key in ['version', 'controls', 'phaseSpanMs']) {
+        json.remove(key);
+      }
+      json['settings'] = {...json['settings'] as Map<String, Object?>}
+        ..remove('confirmSwitches')
+        ..remove('nudgeMinutes');
+      SharedPreferences.setMockInitialValues(
+          {'timer_session': jsonEncode(json)});
+    }
+
+    test('has no 8-hour rule, and stays automatic', () async {
+      await saveOld({
+        'lastControlAt':
+            now.subtract(const Duration(hours: 20)).toIso8601String(),
+      });
+      now = now.add(minute * 40);
+      await openIOS();
+      expect(controller.session!.settings.confirmSwitches, isFalse);
+      expect(controller.settings.confirmSwitches, isFalse);
+      expect(controller.session!.phase, Phase.stand);
+      expect(controller.remaining, minute * 20);
+    });
+
+    test('with a negative paused time is unreadable', () async {
+      await saveOld(const {'phaseEndsAt': null, 'pausedRemainingMs': -1});
+      await openIOS();
+      expect(controller.session, isNull);
+    });
+  });
+
   group('a timer saved by v0.1.0-alpha.7', () {
     Future<void> saveOld({bool paused = false, String phase = 'Stand'}) =>
         IOSTimerState(
@@ -731,7 +770,8 @@ void main() {
       Future<void> check() async {
         await openIOS();
         expect(controller.session, isNull);
-        expect(controller.settings.toJson(), const TimerSettings().toJson());
+        expect(controller.settings.toJson(),
+            const TimerSettings(confirmSwitches: false).toJson());
         final prefs = await SharedPreferences.getInstance();
         expect(prefs.get('ios_running_timer'), isNull);
       }

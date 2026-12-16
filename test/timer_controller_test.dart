@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
-import 'package:Uptime/timer/reminder_plan.dart';
+import 'package:Uptime/timer/alert_schedule.dart';
+import 'package:Uptime/timer/alert_tap.dart';
 import 'package:Uptime/timer/timer_controller.dart';
 import 'package:Uptime/timer/timer_session.dart';
 import 'package:Uptime/timer/timer_store.dart';
@@ -10,10 +12,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 final t0 = DateTime.utc(2026, 1, 1, 9);
 DateTime m(int minutes) => t0.add(Duration(minutes: minutes));
 
+const auto = TimerSettings(confirmSwitches: false);
+const walks = TimerSettings(walkEnabled: true, walkFrequency: 1);
+
 class Call {
-  Call(this.reminders, this.clearShown);
-  final List<Reminder> reminders;
+  Call(this.schedule, this.clearShown, this.show);
+  final AlertSchedule schedule;
   final bool clearShown;
+  final Alert? show;
 }
 
 class FakeSink implements ReminderSink {
@@ -21,9 +27,9 @@ class FakeSink implements ReminderSink {
   bool fail = false;
 
   @override
-  Future<void> replaceAll(List<Reminder> reminders,
-      {bool clearShown = true}) async {
-    calls.add(Call(reminders, clearShown));
+  Future<void> follow(AlertSchedule schedule,
+      {bool clearShown = true, Alert? show}) async {
+    calls.add(Call(schedule, clearShown, show));
     if (fail) throw Exception('sink failed');
   }
 }
@@ -41,11 +47,33 @@ class BlockedSink implements ReminderSink {
   final gate = Completer<void>();
 
   @override
-  Future<void> replaceAll(List<Reminder> reminders,
-      {bool clearShown = true}) {
-    calls.add(Call(reminders, clearShown));
+  Future<void> follow(AlertSchedule schedule,
+      {bool clearShown = true, Alert? show}) {
+    calls.add(Call(schedule, clearShown, show));
     return calls.length == 1 ? gate.future : Future.value();
   }
+}
+
+/// Saves only once [gate] completes.
+class SlowStore extends MemoryTimerStore {
+  final gate = Completer<void>();
+
+  @override
+  Future<void> saveSession(TimerSession? session) async {
+    await gate.future;
+    return super.saveSession(session);
+  }
+}
+
+class FakeFollower implements SessionFollower {
+  final sessions = <TimerSession?>[];
+
+  @override
+  CatchUp get catchUp => CatchUp.everyPhase;
+
+  @override
+  void follow(TimerSession? session, SessionEvent event) =>
+      sessions.add(session);
 }
 
 class FailingStore extends MemoryTimerStore {
@@ -67,16 +95,16 @@ void main() {
   Future<Map<String, Object?>?> storedJson() async =>
       (await store.loadSession())?.toJson();
 
-  List<Map<String, Object?>> planJson(List<Reminder> rs) => [
-        for (final r in rs)
-          {
-            'id': r.id,
-            'kind': r.kind,
-            'at': r.at,
-            'phase': r.phase,
-            'ms': r.phaseEndMs
-          }
-      ];
+  Matcher sameSchedule(AlertSchedule schedule) => isA<AlertSchedule>()
+      .having((x) => x.toJson(), 'JSON', schedule.toJson());
+  final isEmptySchedule = sameSchedule(AlertSchedule.empty);
+
+  AlertTap tapFor(AlertAction action, DateTime at) => AlertTap(
+        action: action,
+        control: c.session!.control,
+        phaseEndMs: c.session!.phaseEndsAt!.millisecondsSinceEpoch,
+        at: at,
+      );
 
   setUp(() {
     now = t0;
@@ -91,41 +119,43 @@ void main() {
     await c.idle;
     expect(await storedJson(), c.session?.toJson());
     final s = c.session;
-    final expected = s == null ? <Reminder>[] : planReminders(s, now);
-    expect(planJson(sink.calls.last.reminders), planJson(expected));
+    expect(sink.calls.last.schedule,
+        sameSchedule(s == null ? AlertSchedule.empty : planAlerts(s, now)));
   }
 
   test('every control updates both', () async {
     await c.load();
     c.start();
     await expectInSync();
-    expect(sink.calls.last.reminders, isNotEmpty);
+    expect(sink.calls.last.schedule.once, isNotEmpty);
     now = m(2);
     c.addTime(const Duration(minutes: 5));
     await expectInSync();
     now = m(3);
-    c.skip();
+    c.switchPhase();
     await expectInSync();
     expect(c.session!.phase, Phase.stand);
     now = m(4);
     c.pause();
     await expectInSync();
-    expect(sink.calls.last.reminders, isEmpty);
+    expect(sink.calls.last.schedule, isEmptySchedule);
     now = m(5);
     c.resume();
     await expectInSync();
-    expect(sink.calls.last.reminders, isNotEmpty);
+    expect(sink.calls.last.schedule.once, isNotEmpty);
     now = m(6);
     c.stop();
     await expectInSync();
-    expect(sink.calls.last.reminders, isEmpty);
+    expect(sink.calls.last.schedule, isEmptySchedule);
     expect(sink.calls.last.clearShown, isTrue);
     expect(c.session, isNull);
     expect(c.remaining, Duration.zero);
   });
 
-  test('natural switch does not reschedule', () async {
+  test('natural switch does not reschedule, and its alert is still due',
+      () async {
     await c.load();
+    c.updateSettings(auto);
     c.start();
     await c.idle;
     final calls = sink.calls.length;
@@ -134,10 +164,13 @@ void main() {
     await c.idle;
     expect(c.session!.phase, Phase.stand);
     expect(sink.calls.length, calls);
+    final due = sink.calls.last.schedule.due(now, handled: m(29))!;
+    expect((due.kind, due.title), (AlertKind.phaseSwitch, 'Time to stand'));
   });
 
   test('reopen and opening is not a control', () async {
     await c.load();
+    c.updateSettings(auto);
     c.start();
     await c.idle;
     final c2 = TimerController(
@@ -149,30 +182,15 @@ void main() {
     await c2.idle;
     expect(sink.calls.length, 1);
     expect(sink.calls.single.clearShown, isFalse);
-    expect(c2.session!.expiresAt, m(480));
-    await c2.idle;
-    expect((await store.loadSession())!.expiresAt, m(480));
-  });
-
-  test('reopen after expiry clears the stored session', () async {
-    await c.load();
-    c.start();
-    await c.idle;
-    final c2 = TimerController(
-        store: store, reminders: sink = FakeSink(), clock: () => m(500));
-    addTearDown(c2.dispose);
-    await c2.load();
-    await c2.idle;
-    expect(c2.session, isNull);
-    expect(await store.loadSession(), isNull);
-    expect(sink.calls, isEmpty);
+    expect(c2.session!.control, c.session!.control);
+    expect((await store.loadSession())!.lastControlAt, t0);
   });
 
   test('load with no stored session clears orphaned reminders', () async {
     await c.load();
     await c.idle;
     expect(sink.calls.length, 1);
-    expect(sink.calls.single.reminders, isEmpty);
+    expect(sink.calls.single.schedule, isEmptySchedule);
     expect(sink.calls.single.clearShown, isFalse);
   });
 
@@ -207,35 +225,9 @@ void main() {
     await pumpEventQueue();
     expect(await store.loadSession(), isNull);
     expect(blocked.calls.length, 2);
-    expect(blocked.calls.last.reminders, isEmpty);
+    expect(blocked.calls.last.schedule, isEmptySchedule);
     blocked.gate.complete();
     await c2.idle;
-  });
-
-  test('expires while open', () async {
-    await c.load();
-    c.start();
-    await c.idle;
-    final calls = sink.calls.length;
-    now = m(480);
-    c.refresh();
-    await c.idle;
-    expect(c.session, isNull);
-    expect(await store.loadSession(), isNull);
-    expect(sink.calls.length, calls);
-  });
-
-  test('control on an expired session ends it without a sink call', () async {
-    await c.load();
-    c.start();
-    await c.idle;
-    final calls = sink.calls.length;
-    now = m(481);
-    c.addTime(const Duration(minutes: 5));
-    await c.idle;
-    expect(c.session, isNull);
-    expect(await store.loadSession(), isNull);
-    expect(sink.calls.length, calls);
   });
 
   test('snooze applies once', () async {
@@ -257,6 +249,7 @@ void main() {
     expect(sink.calls, isEmpty);
 
     await c.load();
+    c.updateSettings(auto);
     c.start();
     await c.idle;
     final calls = sink.calls.length;
@@ -280,6 +273,7 @@ void main() {
 
   test('control after a missed boundary applies to the new phase', () async {
     await c.load();
+    c.updateSettings(auto);
     c.start();
     now = m(35);
     c.addTime(const Duration(minutes: 5));
@@ -346,8 +340,7 @@ void main() {
     await c.idle;
     expect(sink.calls.length, calls + 1);
     expect(sink.calls.last.clearShown, isFalse);
-    expect(planJson(sink.calls.last.reminders),
-        planJson(planReminders(c.session!, now)));
+    expect(sink.calls.last.schedule, sameSchedule(planAlerts(c.session!, now)));
     expect(await storedJson(), stored);
     expect(c.session!.lastControlAt, t0);
 
@@ -355,7 +348,7 @@ void main() {
     await c.idle;
     c.rescheduleReminders();
     await c.idle;
-    expect(sink.calls.last.reminders, isEmpty);
+    expect(sink.calls.last.schedule, isEmptySchedule);
     expect(sink.calls.last.clearShown, isFalse);
   });
 
@@ -392,7 +385,246 @@ void main() {
     expect(n, greaterThan(0));
   });
 
+  group('confirming', () {
+    test('a session outlives 8 hours, with nudges still planned', () async {
+      await c.load();
+      c.start();
+      await c.idle;
+      now = m(9 * 60);
+      c.refresh();
+      expect(c.session!.phase, Phase.sit);
+      expect(c.session!.over(now), const Duration(minutes: 510));
+      final schedule = sink.calls.last.schedule;
+      expect(schedule.nextAfter(now), m(9 * 60 + 5));
+      expect(schedule.due(now, handled: m(9 * 60 - 1))!.body(now),
+          "You're 510 min over.");
+      c.rescheduleReminders();
+      await c.idle;
+      expect(sink.calls.last.schedule.nextAfter(now), m(9 * 60 + 5));
+    });
+
+    test('an automatic session outlives 8 hours too', () async {
+      await c.load();
+      c.updateSettings(auto);
+      c.start();
+      await c.idle;
+      now = m(9 * 60 + 10);
+      c.refresh();
+      expect((c.session!.phase, c.remaining),
+          (Phase.sit, const Duration(minutes: 20)));
+      expect(sink.calls.last.schedule.nextAfter(now), m(9 * 60 + 25));
+    });
+
+    test('switching 10 min over plans the stand from now', () async {
+      await c.load();
+      c.start();
+      now = m(40);
+      c.switchPhase();
+      expect((c.session!.phase, c.session!.phaseEndsAt), (Phase.stand, m(70)));
+      await expectInSync();
+      final schedule = sink.calls.last.schedule;
+      expect([for (final a in schedule.once) a.at], [m(65), m(70)]);
+      expect(sink.calls.last.clearShown, isTrue);
+      expect(sink.calls.last.show, isNull);
+    });
+
+    for (final byTap in [false, true]) {
+      test('Skip with a walk due, ${byTap ? 'on an alert' : 'in the app'}',
+          () async {
+        await c.load();
+        c.updateSettings(walks);
+        c.start();
+        now = m(42);
+        byTap ? c.tap(tapFor(AlertAction.skip, now)) : c.skipUpcoming();
+        expect(c.session!.phase, Phase.sit);
+        expect(c.session!.upcomingPhase, Phase.walk);
+        await expectInSync();
+        expect(sink.calls.last.clearShown, isTrue);
+        final show = sink.calls.last.show;
+        if (byTap) {
+          expect(show!.title, 'Time to walk');
+          expect(show.body(now), "You've been sitting for 42 min.");
+          expect(show.control, c.session!.control);
+        } else {
+          expect(show, isNull);
+        }
+      });
+    }
+
+    test('a tapped Skip that starts a fresh phase shows nothing', () async {
+      await c.load();
+      c.start();
+      now = m(42);
+      c.tap(tapFor(AlertAction.skip, now));
+      expect(c.session!.phaseEndsAt, m(72));
+      await expectInSync();
+      expect(sink.calls.last.show, isNull);
+    });
+
+    test('a tap delivered twice applies once', () async {
+      await c.load();
+      c.updateSettings(walks);
+      c.start();
+      now = m(31);
+      final tap = tapFor(AlertAction.skip, now);
+      c.tap(tap);
+      await c.idle;
+      final calls = sink.calls.length;
+      final after = c.session!.toJson();
+      now = m(32);
+      c.tap(tap);
+      await c.idle;
+      expect(c.session!.toJson(), after);
+      expect(await storedJson(), after);
+      expect(sink.calls.length, calls);
+    });
+
+    test('a tap counts from when it was made', () async {
+      await c.load();
+      c.start();
+      now = m(33);
+      c.tap(tapFor(AlertAction.switchPhase, m(32)));
+      expect((c.session!.phase, c.session!.phaseEndsAt), (Phase.stand, m(62)));
+      await expectInSync();
+    });
+
+    test('a tap without a session does nothing', () async {
+      await c.load();
+      await c.idle;
+      sink.calls.clear();
+      c.tap(AlertTap(
+          action: AlertAction.pause, control: 'x-1', phaseEndMs: 1, at: now));
+      await c.idle;
+      expect(c.session, isNull);
+      expect(sink.calls, isEmpty);
+    });
+
+    test('reopening shows it over, leaving shown alerts', () async {
+      await c.load();
+      c.start();
+      await c.idle;
+      final c2 = TimerController(
+          store: store, reminders: sink = FakeSink(), clock: () => m(47));
+      addTearDown(c2.dispose);
+      await c2.load();
+      await c2.idle;
+      expect(c2.session!.phase, Phase.sit);
+      expect(c2.session!.over(m(47)), const Duration(minutes: 17));
+      expect(sink.calls.single.clearShown, isFalse);
+      expect(sink.calls.single.show, isNull);
+      expect(sink.calls.single.schedule.nextAfter(m(47)), m(50));
+    });
+
+    test('an alert that comes due during the save is shown', () async {
+      final slow = SlowStore();
+      final c2 = make(slow);
+      addTearDown(c2.dispose);
+      c2.start();
+      now = m(30);
+      slow.gate.complete();
+      await c2.idle;
+      expect(sink.calls.single.show!.kind, AlertKind.phaseOver);
+    });
+  });
+
+  group('with a follower', () {
+    late FakeFollower follower;
+
+    TimerController following(TimerStore s) {
+      follower = FakeFollower();
+      final c2 = TimerController(
+          store: s, reminders: sink, follower: follower, clock: () => now);
+      addTearDown(c2.dispose);
+      return c2;
+    }
+
+    test('a session started with confirming settings switches by itself',
+        () async {
+      await store.saveSettings(const TimerSettings());
+      final c2 = following(store);
+      await c2.load();
+      expect(c2.settings.confirmSwitches, isFalse);
+      c2.updateSettings(const TimerSettings(confirmSwitches: true));
+      c2.start();
+      now = m(30);
+      c2.refresh();
+      await c2.idle;
+      expect((c2.session!.phase, c2.remaining),
+          (Phase.stand, const Duration(minutes: 30)));
+      expect((await store.loadSettings()).confirmSwitches, isFalse);
+      expect((await store.loadSession())!.settings.confirmSwitches, isFalse);
+      expect(
+          follower.sessions
+              .whereType<TimerSession>()
+              .any((s) => s.settings.confirmSwitches),
+          isFalse);
+      expect(sink.calls, isEmpty);
+    });
+
+    test('starting before loading does not confirm either', () {
+      final c2 = following(store)..start();
+      expect(c2.session!.settings.confirmSwitches, isFalse);
+    });
+
+    test('a saved confirming session is loaded automatic', () async {
+      await store.saveSession(TimerSession.start(const TimerSettings(), t0));
+      now = m(40);
+      final c2 = following(store);
+      await c2.load();
+      expect((c2.session!.phase, c2.remaining),
+          (Phase.stand, const Duration(minutes: 20)));
+      expect(follower.sessions.first!.settings.confirmSwitches, isFalse);
+    });
+  });
+
   group('PrefsTimerStore', () {
+    String alpha8() {
+      final json = TimerSession.start(auto, t0).toJson();
+      final settings = {...json['settings'] as Map<String, Object?>}
+        ..remove('confirmSwitches')
+        ..remove('nudgeMinutes');
+      return jsonEncode({
+        'settings': settings,
+        for (final key in [
+          'phase',
+          'walkCycles',
+          'phaseEndsAt',
+          'pausedRemainingMs',
+          'lastControlAt',
+        ])
+          key: json[key],
+      });
+    }
+
+    test('an alpha.8 session is replayed once, then confirms', () async {
+      SharedPreferences.setMockInitialValues({'timer_session': alpha8()});
+      now = m(70);
+      final s = PrefsTimerStore(clock: () => now);
+      final loaded = make(s);
+      addTearDown(loaded.dispose);
+      await loaded.load();
+      expect((loaded.session!.phase, loaded.session!.phaseEndsAt),
+          (Phase.sit, m(90)));
+      expect(loaded.session!.settings.confirmSwitches, isTrue);
+      expect(loaded.session!.settings.nudgeMinutes, 5);
+      // Without any control, it is over when opened again, not replayed.
+      now = m(500);
+      final again = await s.loadSession();
+      expect((again!.phase, again.phaseEndsAt), (Phase.sit, m(90)));
+      expect(again.isOver(now), isTrue);
+    });
+
+    test('an alpha.8 session past its 8 hours stays ended', () async {
+      SharedPreferences.setMockInitialValues({'timer_session': alpha8()});
+      now = m(480);
+      final loaded = make(PrefsTimerStore(clock: () => now));
+      addTearDown(loaded.dispose);
+      await loaded.load();
+      expect(loaded.session, isNull);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.get('timer_session'), isNull);
+    });
+
     test('corrupt values give defaults and null', () async {
       SharedPreferences.setMockInitialValues({
         'timer_settings': 'not json',

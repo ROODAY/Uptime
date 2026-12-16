@@ -51,7 +51,7 @@ class AlertTap {
 /// paused, or has had a control or another phase end since the alert.
 TimerSession? applyTap(TimerSession session, AlertTap tap) {
   final s = session.at(tap.at);
-  if (s == null || s.isPaused) return null;
+  if (s.isPaused) return null;
   if (s.control != tap.control ||
       s.phaseEndsAt!.millisecondsSinceEpoch != tap.phaseEndMs) {
     return null;

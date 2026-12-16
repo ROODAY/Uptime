@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'timer_session.dart';
@@ -55,6 +56,10 @@ TimerSession? _decodeSession(Object? raw) {
 /// Saves JSON strings in shared preferences. Corrupt or mistyped values load
 /// as defaults (settings) or null (session); they never throw.
 class PrefsTimerStore implements TimerStore {
+  PrefsTimerStore({DateTime Function() clock = DateTime.now}) : _clock = clock;
+
+  final DateTime Function() _clock;
+
   @override
   Future<TimerSettings> loadSettings() async {
     try {
@@ -71,12 +76,31 @@ class PrefsTimerStore implements TimerStore {
   Future<TimerSession?> loadSession() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      return _decodeSession(prefs.get(_sessionKey));
+      final raw = prefs.get(_sessionKey);
+      final json = _decodeMap(raw);
+      if (json != null && !json.containsKey('version')) {
+        return await loadUnversioned(json);
+      }
+      return _decodeSession(raw);
     } catch (e) {
       // ignore: avoid_print
       print('[ERROR] Failed to load timer session: $e');
       return null;
     }
+  }
+
+  /// Takes over a session saved by alpha.8, and saves the result at once: a
+  /// later load must not replay the phases since. May throw.
+  @protected
+  Future<TimerSession?> loadUnversioned(Map<String, Object?> json) async {
+    final session = TimerSession.fromAlpha8(json, _clock());
+    try {
+      await saveSession(session);
+    } catch (e) {
+      // ignore: avoid_print
+      print('[ERROR] Failed to save the alpha.8 timer: $e');
+    }
+    return session;
   }
 
   @override

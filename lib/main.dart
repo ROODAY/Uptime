@@ -15,8 +15,8 @@ import 'timer/timer_store.dart';
 
 const String _themeModeKey = 'theme_mode';
 
-/// Applies a snooze from a notification button to the running session, in
-/// that session's own unit. Does nothing without a session. A null
+/// Applies a snooze from a macOS or iOS notification button to the running
+/// session, in that session's own unit. Does nothing without a session. A null
 /// [phaseEndMs] means the current phase, whichever that is.
 void snoozeRunningSession(
     TimerController controller, int amount, int? phaseEndMs) {
@@ -59,12 +59,15 @@ Future<void> main() async {
     print('[ERROR] Failed to load the timer: $e');
   }
   runApp(MainApp(controller: controller, reminders: reminders));
-  // After load, so a snooze that launched the app finds its session. Not
+  // After load, so a tap that launched the app finds its session. Not
   // awaited: it must never delay or prevent the app opening.
   try {
     reminders
         .init(
-          onSnooze: (amount, phaseEndMs) =>
+          onTap: controller.tap,
+          onAppleDelay: (amount) =>
+              snoozeRunningSession(controller, amount, null),
+          onAppleSnooze: (amount, phaseEndMs) =>
               snoozeRunningSession(controller, amount, phaseEndMs),
           onOpen: _openWindow,
         )
@@ -185,15 +188,6 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     super.didChangeAppLifecycleState(state);
     if (state == AppLifecycleState.resumed) {
       controller.appReturned();
-      _replanIfPermissionsChanged();
-    }
-  }
-
-  /// Settings may have been changed while away. Replanning on every resume
-  /// would redo a dense plan for nothing.
-  Future<void> _replanIfPermissionsChanged() async {
-    if (await widget.reminders.permissionsChanged() && mounted) {
-      controller.rescheduleReminders();
     }
   }
 
@@ -490,7 +484,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
                 child: const Text('Custom'),
               ),
               ElevatedButton(
-                onPressed: controller.skip,
+                onPressed: controller.switchPhase,
                 style: ElevatedButton.styleFrom(
                   textStyle: const TextStyle(fontSize: 20),
                   padding: const EdgeInsets.symmetric(

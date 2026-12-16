@@ -1,50 +1,93 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:Uptime/reminders.dart';
-import 'package:Uptime/timer/reminder_plan.dart';
+import 'package:Uptime/timer/alert_schedule.dart';
+import 'package:Uptime/timer/alert_tap.dart';
+import 'package:Uptime/timer/timer_controller.dart';
 import 'package:Uptime/timer/timer_session.dart';
+import 'package:Uptime/timer/timer_store.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:timezone/timezone.dart' as tz;
 
-Reminder reminder(int id) => Reminder(
-      id: id,
-      kind: ReminderKind.phaseSwitch,
-      at: DateTime.utc(2026, 1, 1, 9, id),
-      phase: Phase.sit,
-      clearAfter: const Duration(minutes: 1),
-      useSeconds: false,
-    );
+final t0 = DateTime.utc(2026, 1, 1, 9);
+const auto = TimerSettings(confirmSwitches: false);
+
+/// Told apart by their number of minutes.
+AlertSchedule schedule(int id) =>
+    AlertSchedule(period: Duration(minutes: id));
+
+final ask = askAlert(TimerSession.start(const TimerSettings(), t0), t0);
 
 Future<void> pump() => Future<void>.delayed(Duration.zero);
 
 class Delivery {
-  Delivery(this.ids, this.clearShown);
-  final List<int> ids;
+  Delivery(AlertSchedule schedule, this.clearShown, this.show)
+      : id = schedule.period.inMinutes;
+  final int id;
   final bool clearShown;
+  final Alert? show;
+}
+
+Future<void> start(Reminders r) => r.init(
+      onTap: (_) {},
+      onAppleDelay: (_) {},
+      onAppleSnooze: (_, __) {},
+      onOpen: () {},
+    );
+
+class Shown {
+  Shown(this.at, this.id, this.title, this.body, this.details);
+  final DateTime at;
+  final int id;
+  final String title;
+  final String body;
+  final NotificationDetails details;
+
+  /// What each button says and sends back, the same on both platforms.
+  List<(String, String)> get buttons {
+    final windows = [
+      for (final a in details.windows!.actions) (a.content, a.arguments),
+    ];
+    expect([for (final a in details.linux!.actions) (a.label, a.key)], windows);
+    return windows;
+  }
+}
+
+class FakePlugin extends Fake implements FlutterLocalNotificationsPlugin {
+  FakePlugin(this.clock);
+  final DateTime Function() clock;
+  final shown = <Shown>[];
+  final methods = <String>[];
+  late DidReceiveNotificationResponseCallback respond;
+
+  @override
+  Future<bool?> initialize(
+    InitializationSettings initializationSettings, {
+    DidReceiveNotificationResponseCallback? onDidReceiveNotificationResponse,
+    DidReceiveBackgroundNotificationResponseCallback?
+        onDidReceiveBackgroundNotificationResponse,
+  }) async {
+    respond = onDidReceiveNotificationResponse!;
+    return true;
+  }
+
+  @override
+  Future<void> show(int id, String? title, String? body,
+      NotificationDetails? notificationDetails,
+      {String? payload}) async {
+    methods.add('show');
+    shown.add(Shown(clock(), id, title!, body!, notificationDetails!));
+  }
+
+  @override
+  Future<void> cancel(int id, {String? tag}) async => methods.add('cancel');
+
+  @override
+  Future<void> cancelAll() async => methods.add('cancelAll');
 }
 
 void main() {
-  group('snooze action ids', () {
-    test('round trip', () {
-      final parsed = parseSnooze(snoozeActionId(5, 123));
-      expect(parsed, isNotNull);
-      expect(parsed!.amount, 5);
-      expect(parsed.phaseEndMs, 123);
-    });
-
-    test('anything else is null', () {
-      for (final bad in <String?>[null, '', 'delay5', 'delay5:x', 'other:1']) {
-        expect(parseSnooze(bad), isNull, reason: '$bad');
-      }
-    });
-  });
-
-  test('tz.UTC works without initializing the timezone database', () {
-    final at = tz.TZDateTime.from(DateTime.utc(2026, 1, 1, 9), tz.UTC);
-    expect(at.millisecondsSinceEpoch,
-        DateTime.utc(2026, 1, 1, 9).millisecondsSinceEpoch);
-  });
-
   group('LatestOnly', () {
     test('never overlaps, finishes with the last, first sees it stale',
         () async {
@@ -94,20 +137,20 @@ void main() {
   });
 
   group('Reminders before init', () {
-    test('replaceAll waits for init, then delivers only the latest', () async {
+    test('follow waits for init, then delivers only the latest', () async {
       final deliveries = <Delivery>[];
       final initGate = Completer<void>();
       final r = Reminders(
         initPlatform: () => initGate.future,
-        deliver: (plan, clearShown, isCurrent) async {
-          deliveries.add(Delivery([for (final x in plan) x.id], clearShown));
+        deliver: (schedule, clearShown, show) async {
+          deliveries.add(Delivery(schedule, clearShown, show));
         },
       );
       var done = 0;
       final calls = [
-        r.replaceAll([reminder(1)], clearShown: true).then((_) => done++),
-        r.replaceAll([reminder(2)], clearShown: false).then((_) => done++),
-        r.replaceAll([reminder(3)], clearShown: false).then((_) => done++),
+        r.follow(schedule(1), clearShown: true).then((_) => done++),
+        r.follow(schedule(2), clearShown: false).then((_) => done++),
+        r.follow(schedule(3), clearShown: false).then((_) => done++),
       ];
       await pump();
       expect(deliveries, isEmpty);
@@ -115,15 +158,39 @@ void main() {
       expect(r.isReady, isFalse);
 
       initGate.complete();
-      await r.init(onSnooze: (_, __) {}, onOpen: () {});
+      await start(r);
       await Future.wait(calls);
 
       expect(r.isReady, isTrue);
       expect(done, 3);
       expect(deliveries.length, 1);
-      expect(deliveries.single.ids, [3]);
+      expect(deliveries.single.id, 3);
       // The earlier call asked to clear shown alerts; that must survive.
       expect(deliveries.single.clearShown, isTrue);
+    });
+
+    test('an alert to show survives a later call, unless that one clears',
+        () async {
+      for (final clears in [false, true]) {
+        final deliveries = <Delivery>[];
+        final r = Reminders(
+          initPlatform: () async {},
+          deliver: (schedule, clearShown, show) async {
+            deliveries.add(Delivery(schedule, clearShown, show));
+          },
+        );
+        final calls = [
+          r.follow(schedule(1), show: ask),
+          r.follow(schedule(2), clearShown: clears),
+        ];
+        await start(r);
+        await Future.wait(calls);
+        expect(deliveries.single.id, 2);
+        expect(deliveries.single.show, clears ? isNull : same(ask));
+        // And is shown only once.
+        await r.follow(schedule(3), clearShown: false);
+        expect(deliveries.last.show, isNull);
+      }
     });
 
     test('a failed init leaves it not ready and calls complete quietly',
@@ -135,10 +202,10 @@ void main() {
           initPlatform: () async => throw StateError('no plugin'),
           deliver: (_, __, ___) async => delivered = true,
         );
-        final waiting = r.replaceAll([reminder(1)]);
-        await r.init(onSnooze: (_, __) {}, onOpen: () {});
+        final waiting = r.follow(schedule(1));
+        await start(r);
         await waiting;
-        await r.replaceAll([reminder(2)]);
+        await r.follow(schedule(2));
         expect(r.isReady, isFalse);
         expect(delivered, isFalse);
       }, zoneSpecification: ZoneSpecification(
@@ -153,7 +220,7 @@ void main() {
         var fail = true;
         final r = Reminders(
           initPlatform: () async {},
-          deliver: (plan, clearShown, isCurrent) async {
+          deliver: (_, clearShown, __) async {
             seen.add(clearShown);
             if (fail) {
               fail = false;
@@ -161,10 +228,10 @@ void main() {
             }
           },
         );
-        await r.init(onSnooze: (_, __) {}, onOpen: () {});
-        await r.replaceAll([reminder(1)], clearShown: true);
-        await r.replaceAll([reminder(2)], clearShown: false);
-        await r.replaceAll([reminder(3)], clearShown: false);
+        await start(r);
+        await r.follow(schedule(1), clearShown: true);
+        await r.follow(schedule(2), clearShown: false);
+        await r.follow(schedule(3), clearShown: false);
         expect(seen, [true, true, false]);
       }, zoneSpecification: ZoneSpecification(
           print: (self, parent, zone, line) => printed.add(line)));
@@ -172,276 +239,202 @@ void main() {
     });
   });
 
-  group('permission changes', () {
-    late bool notification;
-    late bool exact;
+  group('Windows and Linux', () {
+    const minute = Duration(minutes: 1);
+    late FakePlugin plugin;
     late Reminders r;
+    // Time the PC has slept: its clock moves, but no timer runs.
+    late Duration slept;
+    late DateTime Function() clock;
+    final taps = <AlertTap>[];
+    var opened = 0;
 
-    Future<void> setUpReminders({bool init = true}) async {
-      r = Reminders(
-        initPlatform: () async {},
-        deliver: (_, __, ___) async {},
-        readPermissions: () async =>
-            (notification: notification, exactAlarm: exact),
+    Future<void> open(WidgetTester tester) async {
+      slept = Duration.zero;
+      final begun = tester.binding.clock.now();
+      clock = () => t0.add(tester.binding.clock.now().difference(begun) + slept);
+      taps.clear();
+      opened = 0;
+      plugin = FakePlugin(() => clock());
+      r = Reminders(plugin: plugin, clock: () => clock());
+      await r.init(
+        onTap: taps.add,
+        onAppleDelay: (_) => fail('not on Apple'),
+        onAppleSnooze: (_, __) => fail('not on Apple'),
+        onOpen: () => opened++,
       );
-      if (init) await r.init(onSnooze: (_, __) {}, onOpen: () {});
+      expect(r.isReady, isTrue);
     }
 
-    setUp(() {
-      notification = false;
-      exact = false;
-    });
+    /// Stops the timers, which would otherwise fail the test.
+    Future<void> close() => r.follow(AlertSchedule.empty);
 
-    test('false before init and before any delivery', () async {
-      await setUpReminders(init: false);
-      expect(await r.permissionsChanged(), isFalse);
-      await r.init(onSnooze: (_, __) {}, onOpen: () {});
-      expect(await r.permissionsChanged(), isFalse);
-    });
+    void respond(String actionId) => plugin.respond(NotificationResponse(
+          notificationResponseType:
+              NotificationResponseType.selectedNotificationAction,
+          actionId: actionId,
+          payload: actionId,
+        ));
 
-    test('denied then granted reports true; unchanged reports false',
-        () async {
-      await setUpReminders();
-      await r.replaceAll([reminder(1)]);
-      expect(await r.permissionsChanged(), isFalse);
-      notification = true;
-      expect(await r.permissionsChanged(), isTrue);
-      expect(await r.permissionsChanged(), isTrue);
-    });
+    List<(Duration, String, String)> shown() => [
+          for (final s in plugin.shown)
+            (s.at.difference(t0), s.title, s.body),
+        ];
 
-    test('the exact alarm permission counts too', () async {
-      await setUpReminders();
-      await r.replaceAll([reminder(1)]);
-      exact = true;
-      expect(await r.permissionsChanged(), isTrue);
-    });
-
-    test('a new delivery resets it', () async {
-      await setUpReminders();
-      await r.replaceAll([reminder(1)]);
-      notification = true;
-      await r.replaceAll([reminder(1)], clearShown: false);
-      expect(await r.permissionsChanged(), isFalse);
-    });
-
-    group('exact alarms', () {
-      late List<bool> seen;
-      late Completer<void>? gate;
-
-      setUp(() async {
-        seen = [];
-        gate = null;
-        r = Reminders(
-          initPlatform: () async {},
-          deliver: (_, __, ___) async {
-            seen.add(r.exactAlarmChanged);
-            await gate?.future;
-          },
-          readPermissions: () async =>
-              (notification: notification, exactAlarm: exact),
-        );
-        await r.init(onSnooze: (_, __) {}, onOpen: () {});
-      });
-
-      test('a delivery knows if they changed since the last one', () async {
-        exact = true;
-        await r.replaceAll([reminder(1)], clearShown: false);
-        notification = true;
-        await r.replaceAll([reminder(1)], clearShown: false);
-        exact = false;
-        await r.replaceAll([reminder(1)], clearShown: false);
-        await r.replaceAll([reminder(1)], clearShown: false);
-        expect(seen, [false, false, true, false]);
-      });
-
-      test('the change is kept for a newer call that overtakes', () async {
-        await r.replaceAll([reminder(1)], clearShown: false);
-        exact = true;
-        gate = Completer<void>();
-        final first = r.replaceAll([reminder(1)], clearShown: false);
-        await pump();
-        final second = r.replaceAll([reminder(1)], clearShown: false);
-        gate!.complete();
-        await Future.wait([first, second]);
-        expect(seen, [false, true, true]);
-      });
-    });
-
-    test('a failing read is false and never throws', () async {
-      final bad = Reminders(
-        initPlatform: () async {},
-        deliver: (_, __, ___) async {},
-        readPermissions: () async => throw StateError('no plugin'),
-      );
-      await bad.init(onSnooze: (_, __) {}, onOpen: () {});
-      await bad.replaceAll([reminder(1)]);
-      expect(await bad.permissionsChanged(), isFalse);
-    });
-  });
-
-  group('Android alarms', () {
-    final now = DateTime.utc(2026, 1, 1, 9);
-    Reminder at(int ms, {ReminderKind kind = ReminderKind.phaseSwitch}) =>
-        Reminder(
-          id: 1,
-          kind: kind,
-          at: now.add(Duration(milliseconds: ms)),
-          phase: Phase.sit,
-          clearAfter: const Duration(minutes: 1),
-          useSeconds: false,
-        );
-
-    test('due times round up, so none comes before its phase ends', () {
-      expect(androidDue(at(0)), now);
-      expect(androidDue(at(1)), now.add(const Duration(seconds: 1)));
-      expect(androidDue(at(950)), now.add(const Duration(seconds: 1)));
-      expect(androidDue(at(1000)), now.add(const Duration(seconds: 1)));
-    });
-
-    test('an id depends on kind and due time, not on place in the plan', () {
-      final session = TimerSession.start(const TimerSettings(), now);
-      final early = planReminders(session, now);
-      final later =
-          planReminders(session, now.add(const Duration(minutes: 40)));
-      expect(later.length, lessThan(early.length));
-      expect({for (final r in early) androidId(r)},
-          containsAll([for (final r in later) androidId(r)]));
-    });
-
-    test('ids are unique, fit 32 bits and miss the test id', () {
-      final ids = <int>{};
-      var count = 0;
-      for (final ms in [0, 1000, 249000, 1000 * 0x1fffffff]) {
-        for (final kind in ReminderKind.values) {
-          ids.add(androidId(at(ms, kind: kind)));
-          count++;
-        }
+    testWidgets('confirming: warning, phase over and nudges, one at a time',
+        (tester) async {
+      await open(tester);
+      final session = TimerSession.start(const TimerSettings(), clock());
+      await r.follow(planAlerts(session, clock()));
+      plugin.methods.clear();
+      await tester.pump(minute * 41);
+      expect(shown(), [
+        (minute * 25, 'Standing soon', '5 min of sitting left.'),
+        (minute * 30, 'Time to stand', "You've been sitting for 30 min."),
+        (minute * 35, 'Time to stand', "You're 5 min over."),
+        (minute * 40, 'Time to stand', "You're 10 min over."),
+      ]);
+      final tail =
+          '${session.control}|${session.phaseEndsAt!.millisecondsSinceEpoch}';
+      expect(plugin.shown.first.buttons,
+          [('Delay 5 min', 'delay5|$tail'), ('Delay 10 min', 'delay10|$tail')]);
+      for (final s in plugin.shown.skip(1)) {
+        expect(s.buttons, [
+          ('Switch', 'switch|$tail'),
+          ('Skip', 'skip|$tail'),
+          ('Pause', 'pause|$tail'),
+        ]);
       }
-      expect(ids.length, count);
-      expect(ids.every((id) => id >= 0 && id <= 0x7fffffff), isTrue);
-      // 999 is the test alert: no kind can produce it.
-      expect(999 % 4, greaterThanOrEqualTo(ReminderKind.values.length));
+      expect({for (final s in plugin.shown) s.id}, hasLength(1));
+      final clear = Platform.isWindows ? 'cancelAll' : 'cancel';
+      expect(plugin.methods,
+          [for (var i = 0; i < 4; i++) ...[clear, 'show']]);
+      await close();
     });
 
-    test('a pending alarm due soon is left alone; the rest are set again', () {
-      final soon = at(3000);
-      final far = at(60000);
-      final changes =
-          androidChanges([soon, far], [androidId(soon), androidId(far)], now);
-      expect(changes.cancel, isEmpty);
-      expect(changes.set, [far]);
-    });
-
-    test('a pending alarm due soon is set again in a new mode', () {
-      final soon = at(3000);
-      final far = at(60000);
-      final changes = androidChanges(
-          [soon, far], [androidId(soon), androidId(far)], now,
-          modeChanged: true);
-      expect(changes.cancel, isEmpty);
-      expect(changes.set, [soon, far]);
-    });
-
-    test('alarms missing from the saved list are set, even if due soon', () {
-      final soon = at(3000);
-      final far = at(60000);
-      expect(androidChanges([soon, far], const [], now).set, [soon, far]);
-    });
-
-    test('an alert whose time has passed is not set again', () {
-      final passed = at(-500);
-      expect(androidChanges([passed], const [], now).set, isEmpty);
-    });
-
-    test('a pending alarm that has only just come due may still fire', () {
-      final passed = at(-500);
-      final changes = androidChanges([at(60000)], [androidId(passed)], now);
-      expect(changes.cancel, isEmpty);
-    });
-
-    test('a phase that has just ended keeps its alarm until it fires', () {
-      // Ended at 9:00:00.2 and is due at 9:00:01; it is now 9:00:00.6.
-      final passed = at(200);
-      final changes = androidChanges([at(60000)], [androidId(passed)],
-          now.add(const Duration(milliseconds: 600)));
-      expect(changes.cancel, isEmpty);
-    });
-
-    test('pending alarms outside the plan are cancelled', () {
-      final keep = at(60000);
-      final soon = androidId(at(3000));
-      final far = androidId(at(90000));
-      final old = androidId(at(-60000));
-      // 1 and 1001 are ids from before they were made from the due time.
-      final changes = androidChanges(
-          [keep], [androidId(keep), soon, far, old, 1, 1001], now);
-      expect(changes.cancel, [soon, far, old, 1, 1001]);
-      expect(changes.set, [keep]);
-    });
-
-    test('an empty plan cancels every pending alarm', () {
-      final pending = [androidId(at(-500)), androidId(at(3000)), 1];
-      final changes = androidChanges(const [], pending, now);
-      expect(changes.cancel, pending);
-      expect(changes.set, isEmpty);
-    });
-  });
-
-  group('DueReminders', () {
-    final base = DateTime.utc(2026, 1, 1, 9);
-    Reminder at(int id, int seconds,
-            {ReminderKind kind = ReminderKind.phaseSwitch,
-            Duration? clearAfter = const Duration(minutes: 1)}) =>
-        Reminder(
-          id: id,
-          kind: kind,
-          at: base.add(Duration(seconds: seconds)),
-          phase: Phase.sit,
-          clearAfter: clearAfter,
-          useSeconds: false,
-        );
-    DateTime t(int seconds) => base.add(Duration(seconds: seconds));
-
-    test('nothing due yet', () {
-      final d = DueReminders([at(1, 10)]);
-      expect(d.takeDue(t(5)), isNull);
-      expect(d.untilNext(t(5)), const Duration(seconds: 5));
-    });
-
-    test('one due, returned once', () {
-      final d = DueReminders([at(1, 10), at(2, 100)]);
-      expect(d.takeDue(t(10))!.id, 1);
-      expect(d.takeDue(t(11)), isNull);
-      expect(d.untilNext(t(11)), const Duration(seconds: 89));
-    });
-
-    test('after a sleep only the latest due one is returned', () {
-      final d = DueReminders([at(1, 10), at(2, 20), at(3, 30), at(4, 500)]);
-      expect(d.takeDue(t(40))!.id, 3);
-      expect(d.takeDue(t(41)), isNull);
-      expect(d.untilNext(t(41)), const Duration(seconds: 459));
-    });
-
-    test('stale ones are dropped', () {
-      final d = DueReminders([at(1, 10), at(2, 20)]);
-      expect(d.takeDue(t(500)), isNull);
-      expect(d.isEmpty, isTrue);
-    });
-
-    test('stopped is never stale', () {
-      final d = DueReminders([
-        at(1, 10),
-        at(2, 20, kind: ReminderKind.stopped, clearAfter: null),
+    testWidgets('automatic: goes on from phase to phase without a new schedule',
+        (tester) async {
+      await open(tester);
+      final session = TimerSession.start(
+          auto.copyWith(warningEnabled: false), clock());
+      await r.follow(planAlerts(session, clock()));
+      await tester.pump(minute * 91);
+      expect(shown(), [
+        (minute * 30, 'Time to stand', 'Standing for the next 30 min.'),
+        (minute * 60, 'Time to sit', 'Sitting for the next 30 min.'),
+        (minute * 90, 'Time to stand', 'Standing for the next 30 min.'),
       ]);
-      expect(d.takeDue(t(100000))!.id, 2);
+      expect(plugin.shown.first.buttons, isEmpty);
+      await close();
     });
 
-    test('a stopped alert beats stale ones before it', () {
-      final d = DueReminders([
-        at(2, 20, kind: ReminderKind.stopped, clearAfter: null),
-        at(1, 10),
+    for (final (settings, body) in [
+      (const TimerSettings(), "You're 182 min over."),
+      (auto, 'Standing for the next 30 min.'),
+    ]) {
+      testWidgets(
+          'waking after 3 hours shows one alert, '
+          'confirming: ${settings.confirmSwitches}', (tester) async {
+        await open(tester);
+        await r.follow(
+            planAlerts(TimerSession.start(settings, clock()), clock()));
+        await tester.pump(minute * 32);
+        plugin.shown.clear();
+        slept = const Duration(hours: 3);
+        // Noticed within 15 seconds, well before the next alert.
+        await tester.pump(const Duration(seconds: 15));
+        expect([for (final s in plugin.shown) s.body], [body]);
+        await tester.pump(minute);
+        expect(plugin.shown, hasLength(1));
+        await close();
+      });
+    }
+
+    testWidgets('a clock moved back does not hold up the nudges',
+        (tester) async {
+      await open(tester);
+      await r.follow(planAlerts(
+          TimerSession.start(const TimerSettings(), clock()), clock()));
+      await tester.pump(minute * 121);
+      slept = -const Duration(hours: 1);
+      await tester.pump(const Duration(seconds: 15));
+      plugin.shown.clear();
+      await tester.pump(minute * 10);
+      expect([for (final s in plugin.shown) s.body],
+          ["You're 35 min over.", "You're 40 min over."]);
+      await close();
+    });
+
+    testWidgets('reopening over: nothing for the past, then on the grid',
+        (tester) async {
+      await open(tester);
+      final session =
+          TimerSession.start(const TimerSettings(), t0.subtract(minute * 42));
+      plugin.methods.clear();
+      await r.follow(planAlerts(session, clock()), clearShown: false);
+      await tester.pump(minute * 2);
+      expect(plugin.methods, isEmpty);
+      await tester.pump(minute * 2);
+      expect(shown(), [(minute * 3, 'Time to stand', "You're 15 min over.")]);
+      await close();
+    });
+
+    testWidgets('an empty schedule clears and stops', (tester) async {
+      await open(tester);
+      await r.follow(planAlerts(
+          TimerSession.start(const TimerSettings(), clock()), clock()));
+      plugin.methods.clear();
+      await r.follow(AlertSchedule.empty);
+      await tester.pump(minute * 60);
+      expect(plugin.methods, ['cancelAll']);
+    });
+
+    testWidgets('a button reaches onTap, anything else opens the window',
+        (tester) async {
+      await open(tester);
+      final session = TimerSession.start(const TimerSettings(), clock());
+      await r.follow(planAlerts(session, clock()));
+      await tester.pump(minute * 31);
+      for (final (_, id) in plugin.shown.last.buttons) {
+        respond(id);
+      }
+      expect([for (final t in taps) t.action],
+          [AlertAction.switchPhase, AlertAction.skip, AlertAction.pause]);
+      for (final t in taps) {
+        expect((t.control, t.at), (session.control, clock()));
+        expect(t.phaseEndMs, session.phaseEndsAt!.millisecondsSinceEpoch);
+      }
+      expect(opened, 0);
+      respond('');
+      respond('delay5:123');
+      expect(opened, 2);
+      expect(taps, hasLength(3));
+      await close();
+    });
+
+    testWidgets('Skip on an alert asks for the walk at once, then nudges',
+        (tester) async {
+      await open(tester);
+      final controller = TimerController(
+          store: MemoryTimerStore(), reminders: r, clock: clock);
+      await r.follow(AlertSchedule.empty);
+      controller.updateSettings(
+          const TimerSettings(walkEnabled: true, walkFrequency: 1));
+      controller.start();
+      await tester.pump(minute * 32);
+      plugin.shown.clear();
+      controller.tap(AlertTap.decode(
+          'skip|${controller.session!.control}|'
+          '${controller.session!.phaseEndsAt!.millisecondsSinceEpoch}',
+          clock())!);
+      await tester.pump(minute * 4);
+      expect(shown(), [
+        (minute * 32, 'Time to walk', "You've been sitting for 32 min."),
+        (minute * 35, 'Time to walk', "You're 5 min over."),
       ]);
-      expect(d.takeDue(t(100000))!.kind, ReminderKind.stopped);
+      controller.stop();
+      await tester.pump();
+      controller.dispose();
     });
   });
 }

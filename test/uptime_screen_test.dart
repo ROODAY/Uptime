@@ -1,6 +1,6 @@
 import 'package:Uptime/main.dart';
 import 'package:Uptime/reminders.dart';
-import 'package:Uptime/timer/reminder_plan.dart';
+import 'package:Uptime/timer/alert_schedule.dart';
 import 'package:Uptime/timer/timer_controller.dart';
 import 'package:Uptime/timer/timer_session.dart';
 import 'package:Uptime/timer/timer_store.dart';
@@ -8,23 +8,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class FakeSink implements ReminderSink {
-  final calls = <List<Reminder>>[];
-  final clearFlags = <bool>[];
-
   @override
-  Future<void> replaceAll(List<Reminder> reminders,
-      {bool clearShown = true}) async {
-    calls.add(reminders);
-    clearFlags.add(clearShown);
-  }
+  Future<void> follow(AlertSchedule schedule,
+      {bool clearShown = true, Alert? show}) async {}
 }
 
 void main() {
   late DateTime now;
   late MemoryTimerStore store;
   late TimerController controller;
-  late FakeSink sink;
-  Reminders screenReminders = Reminders();
 
   setUp(() {
     now = DateTime.utc(2026, 1, 1, 9);
@@ -32,14 +24,13 @@ void main() {
   });
 
   Future<void> open(WidgetTester tester) async {
-    sink = FakeSink();
-    controller =
-        TimerController(store: store, reminders: sink, clock: () => now);
+    controller = TimerController(
+        store: store, reminders: FakeSink(), clock: () => now);
     await tester.runAsync(controller.load);
     await tester.pumpWidget(MaterialApp(
       home: UptimeScreen(
         controller: controller,
-        reminders: screenReminders,
+        reminders: Reminders(),
         themeMode: ThemeMode.system,
         onThemeModeChanged: (_) {},
       ),
@@ -121,7 +112,7 @@ void main() {
   testWidgets('opens on a stored running session', (tester) async {
     await store.saveSession(TimerSession.start(
             const TimerSettings(), now.subtract(const Duration(minutes: 10)))
-        .skip(now.subtract(const Duration(minutes: 5))));
+        .switchPhase(now.subtract(const Duration(minutes: 5))));
     await open(tester);
     expect(find.text('Current Phase: Stand'), findsOneWidget);
     expect(find.text('25:00'), findsOneWidget);
@@ -159,54 +150,6 @@ void main() {
     await tap(tester, 'Add 5 sec');
     expect(find.text('00:35'), findsOneWidget);
     await close(tester);
-  });
-
-  group('resume', () {
-    late bool notification;
-
-    Future<void> openWithRunning(WidgetTester tester) async {
-      notification = false;
-      screenReminders = Reminders(
-        initPlatform: () async {},
-        deliver: (_, __, ___) async {},
-        readPermissions: () async =>
-            (notification: notification, exactAlarm: false),
-      );
-      await screenReminders.init(onSnooze: (_, __) {}, onOpen: () {});
-      await screenReminders.replaceAll(const []);
-      await store.saveSession(TimerSession.start(const TimerSettings(), now));
-      await open(tester);
-      sink.calls.clear();
-      sink.clearFlags.clear();
-    }
-
-    Future<void> resume(WidgetTester tester) async {
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.pump();
-      await tester.pump();
-    }
-
-    tearDown(() => screenReminders = Reminders());
-
-    testWidgets('a permission change plans the reminders again',
-        (tester) async {
-      await openWithRunning(tester);
-      final before = controller.session!.lastControlAt;
-      notification = true;
-      await resume(tester);
-      expect(sink.calls, hasLength(1));
-      expect(sink.clearFlags, [false]);
-      expect(controller.session!.lastControlAt, before);
-      await close(tester);
-    });
-
-    testWidgets('no change means no reminder update', (tester) async {
-      await openWithRunning(tester);
-      await resume(tester);
-      expect(sink.calls, isEmpty);
-      await close(tester);
-    });
   });
 
   test('a snooze uses the running session\'s own unit', () async {

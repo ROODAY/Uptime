@@ -22,7 +22,7 @@ class TimerSettings {
     this.warningTime = 5,
     this.keepScreenOn = false,
     this.useSeconds = false,
-    this.confirmSwitches = false,
+    this.confirmSwitches = true,
     this.nudgeMinutes = 5,
   });
 
