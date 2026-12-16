@@ -107,11 +107,15 @@ int androidId(Reminder r) =>
 /// one due within [soon] is left alone, as is one that has only just come due
 /// and may still be on its way. All others are set again even if pending: a
 /// force stop drops the alarms but not the plugin's list of them.
+///
+/// With [modeChanged], for a changed exact alarm permission, those due soon
+/// are set again too: 5 seconds late beats the wait for an inexact alarm.
 ({List<int> cancel, List<Reminder> set}) androidChanges(
   List<Reminder> plan,
   Iterable<int> pending,
   DateTime now, {
   Duration soon = const Duration(seconds: 10),
+  bool modeChanged = false,
 }) {
   if (plan.isEmpty) return (cancel: [...pending], set: const []);
   final waiting = pending.toSet();
@@ -129,7 +133,8 @@ int androidId(Reminder r) =>
     set: [
       for (final r in plan)
         if (androidDue(r).isAfter(now) &&
-            (!waiting.contains(androidId(r)) ||
+            (modeChanged ||
+                !waiting.contains(androidId(r)) ||
                 androidDue(r).difference(now) > soon))
           r,
     ],
@@ -170,6 +175,8 @@ class Reminders implements ReminderSink {
   final PermissionReader _readPermissions;
   // What the last delivery was planned under.
   PermissionState? _lastPermissions;
+  // Kept until a delivery has finished without being overtaken.
+  bool _exactAlarmChanged = false;
 
   static const _phaseWarning = 'phase_warning';
   static const _phaseSwitch = 'phase_switch';
@@ -194,6 +201,9 @@ class Reminders implements ReminderSink {
   void Function() _onOpen = () {};
 
   bool get isReady => _ready;
+
+  @visibleForTesting
+  bool get exactAlarmChanged => _exactAlarmChanged;
 
   bool get _isAndroid => !kIsWeb && Platform.isAndroid;
   bool get _isDesktop => !kIsWeb && (Platform.isWindows || Platform.isLinux);
@@ -320,9 +330,15 @@ class Reminders implements ReminderSink {
       final clear = _clearPending;
       _clearPending = false;
       try {
-        _lastPermissions = await _readPermissions();
+        final last = _lastPermissions;
+        final permissions = await _readPermissions();
+        if (last != null && permissions?.exactAlarm != last.exactAlarm) {
+          _exactAlarmChanged = true;
+        }
+        _lastPermissions = permissions;
         final deliver = _deliverOverride ?? _deliver;
         await deliver(reminders, clear, isCurrent);
+        if (isCurrent()) _exactAlarmChanged = false;
       } catch (e) {
         // The clear may not have happened; leave it for the next job.
         if (clear) _clearPending = true;
@@ -365,7 +381,8 @@ class Reminders implements ReminderSink {
         for (final p in await _plugin.pendingNotificationRequests()) p.id,
       ];
     }
-    final changes = androidChanges(plan, pending, DateTime.now());
+    final changes = androidChanges(plan, pending, DateTime.now(),
+        modeChanged: _exactAlarmChanged);
     for (final id in changes.cancel) {
       await _plugin.cancel(id);
     }

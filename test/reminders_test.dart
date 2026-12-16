@@ -224,6 +224,49 @@ void main() {
       expect(await r.permissionsChanged(), isFalse);
     });
 
+    group('exact alarms', () {
+      late List<bool> seen;
+      late Completer<void>? gate;
+
+      setUp(() async {
+        seen = [];
+        gate = null;
+        r = Reminders(
+          initPlatform: () async {},
+          deliver: (_, __, ___) async {
+            seen.add(r.exactAlarmChanged);
+            await gate?.future;
+          },
+          readPermissions: () async =>
+              (notification: notification, exactAlarm: exact),
+        );
+        await r.init(onSnooze: (_, __) {}, onOpen: () {});
+      });
+
+      test('a delivery knows if they changed since the last one', () async {
+        exact = true;
+        await r.replaceAll([reminder(1)], clearShown: false);
+        notification = true;
+        await r.replaceAll([reminder(1)], clearShown: false);
+        exact = false;
+        await r.replaceAll([reminder(1)], clearShown: false);
+        await r.replaceAll([reminder(1)], clearShown: false);
+        expect(seen, [false, false, true, false]);
+      });
+
+      test('the change is kept for a newer call that overtakes', () async {
+        await r.replaceAll([reminder(1)], clearShown: false);
+        exact = true;
+        gate = Completer<void>();
+        final first = r.replaceAll([reminder(1)], clearShown: false);
+        await pump();
+        final second = r.replaceAll([reminder(1)], clearShown: false);
+        gate!.complete();
+        await Future.wait([first, second]);
+        expect(seen, [false, true, true]);
+      });
+    });
+
     test('a failing read is false and never throws', () async {
       final bad = Reminders(
         initPlatform: () async {},
@@ -287,6 +330,16 @@ void main() {
           androidChanges([soon, far], [androidId(soon), androidId(far)], now);
       expect(changes.cancel, isEmpty);
       expect(changes.set, [far]);
+    });
+
+    test('a pending alarm due soon is set again in a new mode', () {
+      final soon = at(3000);
+      final far = at(60000);
+      final changes = androidChanges(
+          [soon, far], [androidId(soon), androidId(far)], now,
+          modeChanged: true);
+      expect(changes.cancel, isEmpty);
+      expect(changes.set, [soon, far]);
     });
 
     test('alarms missing from the saved list are set, even if due soon', () {
