@@ -6,6 +6,7 @@ import 'package:Uptime/timer/timer_controller.dart';
 import 'package:Uptime/timer/timer_session.dart';
 import 'package:Uptime/timer/timer_store.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class FakeSink implements ReminderSink {
@@ -15,14 +16,17 @@ class FakeSink implements ReminderSink {
 }
 
 /// A phone-sized screen. The test font is wider than a phone's, so a button
-/// row can run a few pixels over at 360 wide here and not on a phone; those
-/// reports are dropped.
+/// row runs 4 px over at 360 wide here and not on a phone. Only that one
+/// report is dropped (the Pause/Stop row, 328 x 56); any other overflow fails.
 void phoneSize(WidgetTester tester, double w, double h) {
   tester.view.physicalSize = Size(w, h);
   tester.view.devicePixelRatio = 1;
   final onError = FlutterError.onError;
   FlutterError.onError = (details) {
-    if (details.exceptionAsString().contains('overflowed')) return;
+    final text = details.toString();
+    final known = text.contains('overflowed by 4.0 pixels on the right') &&
+        text.contains('size: Size(328.0, 56.0)');
+    if (known) return;
     onError?.call(details);
   };
   addTearDown(() {
@@ -280,9 +284,13 @@ void main() {
 
   testWidgets('the main buttons stay put in Sit, Stand and Sit over',
       (tester) async {
-    phoneSize(tester, 360, 780);
+    // The setup screen's rows are too wide for the test font at 360, so
+    // start wide and narrow once the timer runs.
+    phoneSize(tester, 800, 1400);
     await open(tester);
     await tap(tester, 'Start');
+    tester.view.physicalSize = const Size(360, 780);
+    await tester.pump();
     Offset at(String t) => tester.getTopLeft(find.text(t));
     final sit = [at('Pause'), at('Stop'), at('Add 5 min'), at('Custom')];
     await tap(tester, 'Switch now');
@@ -297,17 +305,61 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('a long phase name and time over fit at 360x640',
+  testWidgets('the title and a long time over fit on one line at 360x640',
       (tester) async {
     phoneSize(tester, 360, 640);
     await openOver(tester,
         late: const Duration(hours: 1, minutes: 2, seconds: 34));
-    expect(find.text('62:34 over'), findsOneWidget);
-    final box = tester.getRect(find.text('62:34 over'));
-    expect(box.width, lessThanOrEqualTo(360));
-    expect(
-        tester.getSize(find.text('Current Phase: Sit')).height,
-        lessThan(60));
+    for (final (label, fontSize) in [('62:34 over', 80.0), ('Current Phase: Sit', 40.0)]) {
+      final finder = find.text(label);
+      expect(finder, findsOneWidget);
+      // The painted box, after any scaling, stays inside the 16 px margins.
+      final box = tester.getRect(finder);
+      expect(box.left, greaterThanOrEqualTo(16), reason: label);
+      expect(box.right, lessThanOrEqualTo(344), reason: label);
+      // Unscaled layout height: one line, not two.
+      final natural = tester.renderObject<RenderParagraph>(finder).size.height;
+      expect(natural, lessThan(fontSize * 1.5), reason: label);
+    }
+    // Stop can be reached (the wide test font makes the screen scroll) and
+    // tapped.
+    await tester.ensureVisible(find.text('Stop'));
+    await tester.pump();
+    // The setup screen's own rows are too wide for the test font at 360, so
+    // widen the screen as Stop is tapped.
+    tester.view.physicalSize = const Size(800, 1400);
+    await tester.tap(find.text('Stop'));
+    await tester.pump();
+    expect(controller.session, isNull);
+    await close(tester);
+  });
+
+  testWidgets('the phase ending on screen switches to time over by itself',
+      (tester) async {
+    await open(tester);
+    await tap(tester, 'Start');
+    now = now.add(const Duration(minutes: 29, seconds: 59));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('00:01'), findsOneWidget);
+    expect(find.text('Switch now'), findsOneWidget);
+    expect(find.text('Skip'), findsNothing);
+    now = now.add(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('00:00 over'), findsOneWidget);
+    expect(find.text('Next: Stand'), findsOneWidget);
+    expect(find.text('Switch'), findsOneWidget);
+    expect(find.text('Skip'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('a saved nudge interval outside the slider builds',
+      (tester) async {
+    await store.saveSettings(const TimerSettings(nudgeMinutes: 45));
+    phoneSize(tester, 800, 1600);
+    await open(tester);
+    expect(find.text('Remind me every:'), findsOneWidget);
+    expect(find.text('45 min'), findsOneWidget);
+    expect(tester.takeException(), isNull);
     await close(tester);
   });
 
