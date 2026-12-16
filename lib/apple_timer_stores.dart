@@ -44,6 +44,11 @@ class IOSTimerStore extends PrefsTimerStore {
     return null;
   }
 
+  /// alpha.8 had no 8-hour limit here, and phases still end by themselves.
+  @override
+  Future<TimerSession?> loadUnversioned(Map<String, Object?> json) async =>
+      TimerSession.fromUnversioned(json);
+
   @override
   Future<void> saveSettings(TimerSettings settings) async {
     await super.saveSettings(settings);
@@ -97,7 +102,7 @@ class IOSTimerStore extends PrefsTimerStore {
 
   static TimerSession _convert(IOSTimerState old) {
     final start = old.phaseStart.toUtc();
-    return TimerSession.fromJson({
+    return TimerSession.fromUnversioned({
       'settings': {
         ...old.settings,
         // Phases were saved by label.

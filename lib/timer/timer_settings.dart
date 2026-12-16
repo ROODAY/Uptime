@@ -22,6 +22,8 @@ class TimerSettings {
     this.warningTime = 5,
     this.keepScreenOn = false,
     this.useSeconds = false,
+    this.confirmSwitches = true,
+    this.nudgeMinutes = 5,
   });
 
   final int sitMinutes;
@@ -34,6 +36,12 @@ class TimerSettings {
   final int warningTime;
   final bool keepScreenOn;
   final bool useSeconds;
+
+  /// Wait in a phase, counting over, until the user confirms the switch.
+  final bool confirmSwitches;
+
+  /// Minutes between reminders while a phase is over.
+  final int nudgeMinutes;
 
   /// [n] seconds in seconds mode, otherwise [n] minutes.
   Duration units(int n) => useSeconds ? Duration(seconds: n) : Duration(minutes: n);
@@ -60,6 +68,8 @@ class TimerSettings {
     int? warningTime,
     bool? keepScreenOn,
     bool? useSeconds,
+    bool? confirmSwitches,
+    int? nudgeMinutes,
   }) {
     return TimerSettings(
       sitMinutes: sitMinutes ?? this.sitMinutes,
@@ -72,6 +82,8 @@ class TimerSettings {
       warningTime: warningTime ?? this.warningTime,
       keepScreenOn: keepScreenOn ?? this.keepScreenOn,
       useSeconds: useSeconds ?? this.useSeconds,
+      confirmSwitches: confirmSwitches ?? this.confirmSwitches,
+      nudgeMinutes: nudgeMinutes ?? this.nudgeMinutes,
     );
   }
 
@@ -86,6 +98,8 @@ class TimerSettings {
         'warningTime': warningTime,
         'keepScreenOn': keepScreenOn,
         'useSeconds': useSeconds,
+        'confirmSwitches': confirmSwitches,
+        'nudgeMinutes': nudgeMinutes,
       };
 
   /// Missing, mistyped or below-1 numbers fall back to the defaults. A Walk start phase
@@ -119,6 +133,8 @@ class TimerSettings {
       warningTime: intOf('warningTime', d.warningTime),
       keepScreenOn: boolOf('keepScreenOn', d.keepScreenOn),
       useSeconds: boolOf('useSeconds', d.useSeconds),
+      confirmSwitches: boolOf('confirmSwitches', d.confirmSwitches),
+      nudgeMinutes: intOf('nudgeMinutes', d.nudgeMinutes),
     );
   }
 }

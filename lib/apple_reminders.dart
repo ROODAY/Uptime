@@ -29,7 +29,8 @@ abstract class AppleReminders implements SessionFollower {
       FlutterLocalNotificationsPlugin();
   TimerSession? _session;
   bool _ready = false;
-  void Function(int amount, int? phaseEndMs) _onSnooze = (_, __) {};
+  void Function(int amount) _onDelay = (_) {};
+  void Function(int amount, int phaseEndMs) _onSnooze = (_, __) {};
   void Function() _onOpen = () {};
 
   TimerStore get store;
@@ -39,11 +40,14 @@ abstract class AppleReminders implements SessionFollower {
 
   Future<bool> hasPermission();
 
-  /// Throws if the plugin can't be set up. Never waits for the prompt.
+  /// Throws if the plugin can't be set up. Never waits for the prompt. macOS
+  /// uses [onDelay], for the current phase, even paused; iOS uses [onSnooze].
   Future<void> init({
-    required void Function(int amount, int? phaseEndMs) onSnooze,
+    required void Function(int amount) onDelay,
+    required void Function(int amount, int phaseEndMs) onSnooze,
     required void Function() onOpen,
   }) {
+    _onDelay = onDelay;
     _onSnooze = onSnooze;
     _onOpen = onOpen;
     return _setUp();
@@ -159,7 +163,7 @@ class MacOSSessionReminders extends AppleReminders {
     final s = _session;
     // At zero the phase has ended, though no tick has noticed yet.
     if (s == null || s.remaining(_clock()) == Duration.zero) return;
-    if (_macOS.isCurrentWarning(response)) _onSnooze(amount, null);
+    if (_macOS.isCurrentWarning(response)) _onDelay(amount);
   }
 }
 
@@ -259,7 +263,7 @@ class IOSSessionReminders extends AppleReminders {
   void _delay(NotificationResponse response, int amount) {
     // The app may have been suspended: catch up before checking the phase.
     // Null while paused.
-    final end = _session?.at(_clock(), catchUp: catchUp)?.phaseEndsAt;
+    final end = _session?.at(_clock(), catchUp: catchUp).phaseEndsAt;
     if (end != null && isWarningFor(response, end)) {
       _onSnooze(amount, end.millisecondsSinceEpoch);
     }

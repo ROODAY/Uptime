@@ -6,7 +6,9 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'android_timer.dart';
 import 'desktop_tray.dart';
+import 'exact_alarm.dart';
 import 'instance_lock.dart';
 import 'reminders.dart';
 import 'timer/timer_controller.dart';
@@ -15,8 +17,8 @@ import 'timer/timer_store.dart';
 
 const String _themeModeKey = 'theme_mode';
 
-/// Applies a snooze from a notification button to the running session, in
-/// that session's own unit. Does nothing without a session. A null
+/// Applies a snooze from a macOS or iOS notification button to the running
+/// session, in that session's own unit. Does nothing without a session. A null
 /// [phaseEndMs] means the current phase, whichever that is.
 void snoozeRunningSession(
     TimerController controller, int amount, int? phaseEndMs) {
@@ -47,7 +49,11 @@ Future<void> main() async {
   }
   final reminders = Reminders();
   final TimerStore store = reminders.apple?.store ??
-      (InstanceLock.isPrimary ? PrefsTimerStore() : MemoryTimerStore());
+      (Platform.isAndroid
+          ? AndroidTimerStore()
+          : InstanceLock.isPrimary
+              ? PrefsTimerStore()
+              : MemoryTimerStore());
   final controller = TimerController(
     store: store,
     reminders: reminders,
@@ -58,13 +64,17 @@ Future<void> main() async {
   } catch (e) {
     print('[ERROR] Failed to load the timer: $e');
   }
+  if (Platform.isAndroid) repairAndroidReminders();
   runApp(MainApp(controller: controller, reminders: reminders));
-  // After load, so a snooze that launched the app finds its session. Not
+  // After load, so a tap that launched the app finds its session. Not
   // awaited: it must never delay or prevent the app opening.
   try {
     reminders
         .init(
-          onSnooze: (amount, phaseEndMs) =>
+          onTap: controller.tap,
+          onAppleDelay: (amount) =>
+              snoozeRunningSession(controller, amount, null),
+          onAppleSnooze: (amount, phaseEndMs) =>
               snoozeRunningSession(controller, amount, phaseEndMs),
           onOpen: _openWindow,
         )
@@ -144,10 +154,14 @@ class UptimeScreen extends StatefulWidget {
     required this.reminders,
     required this.themeMode,
     required this.onThemeModeChanged,
+    this.exactAlarm,
   });
 
   final TimerController controller;
   final Reminders reminders;
+
+  /// Null uses the real one.
+  final ExactAlarm? exactAlarm;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
 
@@ -159,6 +173,8 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   bool developerMode = false;
   bool _didRequestPermissions = false;
   bool _wakelockOn = false;
+  Future<void>? _permissionDialog;
+  late final ExactAlarm _exactAlarm = widget.exactAlarm ?? ExactAlarm();
 
   TimerController get controller => widget.controller;
 
@@ -185,15 +201,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     super.didChangeAppLifecycleState(state);
     if (state == AppLifecycleState.resumed) {
       controller.appReturned();
-      _replanIfPermissionsChanged();
-    }
-  }
-
-  /// Settings may have been changed while away. Replanning on every resume
-  /// would redo a dense plan for nothing.
-  Future<void> _replanIfPermissionsChanged() async {
-    if (await widget.reminders.permissionsChanged() && mounted) {
-      controller.rescheduleReminders();
+      if (Platform.isAndroid) repairAndroidReminders();
     }
   }
 
@@ -203,7 +211,13 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     if (!_didRequestPermissions) {
       _didRequestPermissions = true;
       // macOS and iOS are asked during setup instead.
-      if (widget.reminders.apple == null) _requestNotificationPermission();
+      if (widget.reminders.apple == null) {
+        // Only a timer already there when the screen first builds counts.
+        final running = controller.session != null;
+        _requestNotificationPermission().then((_) {
+          if (running) return _explainExactAlarm();
+        });
+      }
     }
   }
 
@@ -238,17 +252,19 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
       return problem == null;
     }
     // Windows and Linux don't require notification permissions
-    if (Platform.isWindows || Platform.isLinux) {
+    final platform = Theme.of(context).platform;
+    if (platform == TargetPlatform.windows ||
+        platform == TargetPlatform.linux) {
       return true;
     }
-    
-    final platform = Theme.of(context).platform;
+
     if (platform == TargetPlatform.android) {
       // Request notification permission (required for Android 13+)
       final status = await Permission.notification.request();
       if (!status.isGranted) {
         if (mounted) {
-          showDialog(
+          // Not awaited: starting doesn't wait for it, but the explanation does.
+          _permissionDialog = showDialog<void>(
             context: context,
             builder:
                 (context) => AlertDialog(
@@ -267,35 +283,6 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
         }
         return false;
       }
-      // A session already running had its reminders dropped without
-      // permission: plan them again, without counting as a control.
-      controller.rescheduleReminders();
-      // Request exact alarm permission (required for Android 12+)
-      // Note: This might not be available on all devices, so we check first
-      if (await Permission.scheduleExactAlarm.isDenied) {
-        final alarmStatus = await Permission.scheduleExactAlarm.request();
-        if (!alarmStatus.isGranted && alarmStatus.isPermanentlyDenied) {
-          if (mounted) {
-            showDialog(
-              context: context,
-              builder:
-                  (context) => AlertDialog(
-                    title: const Text('Alarm Permission Recommended'),
-                    content: const Text(
-                      'Exact alarm permissions are recommended for accurate reminders. You can enable it in settings.',
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        child: const Text('OK'),
-                      ),
-                    ],
-                  ),
-            );
-          }
-        }
-        if (alarmStatus.isGranted) controller.rescheduleReminders();
-      }
       return true;
     }
     return false;
@@ -309,6 +296,39 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     }
     if (!mounted || controller.session != null) return;
     controller.start();
+    _explainExactAlarm();
+  }
+
+  /// Once, after the notification request, and never on top of its dialog. It
+  /// never stops the timer, so it is not awaited by Start.
+  Future<void> _explainExactAlarm() async {
+    try {
+      await _permissionDialog;
+      if (!mounted || !await _exactAlarm.shouldExplain() || !mounted) return;
+      final answer = showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Reminders on time'),
+          content: const Text(
+            'Android can hold reminders back to save battery. Allow alarms for Uptime so they come on time. You can change this later in Settings.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Not now'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Open settings'),
+            ),
+          ],
+        ),
+      );
+      await _exactAlarm.markExplained();
+      if (await answer == true) await _exactAlarm.openSettings();
+    } catch (e) {
+      print('[ERROR] Failed to explain the exact alarm permission: $e');
+    }
   }
 
   Future<void> _testNotification() async {
@@ -371,6 +391,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
                   builder: (context) => SettingsScreen(
                     themeMode: widget.themeMode,
                     onThemeModeChanged: widget.onThemeModeChanged,
+                    exactAlarm: _exactAlarm,
                   ),
                 ),
               );
@@ -393,33 +414,76 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     );
   }
 
+  static final ButtonStyle _wideButton = ElevatedButton.styleFrom(
+    textStyle: const TextStyle(fontSize: 20),
+    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+  );
+
+  IconData _phaseIcon(Phase phase) => switch (phase) {
+        Phase.sit => Icons.airline_seat_recline_normal,
+        Phase.stand => Icons.man,
+        Phase.walk => Icons.directions_walk,
+      };
+
   Widget _buildRunning(TimerSession session) {
     final useSeconds = session.settings.useSeconds;
     final isPaused = session.isPaused;
-    return Center(
+    final isOver = controller.isOver;
+    final over = controller.over;
+    final content = Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Text(
-            'Current Phase: '
-            '${session.phase.label}',
-            style: const TextStyle(
-              fontSize: 40,
-              fontWeight: FontWeight.bold,
+          SizedBox(
+            height: 48,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(_phaseIcon(session.phase), size: 40),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Current Phase: ${session.phase.label}',
+                    style: const TextStyle(
+                      fontSize: 40,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
             ),
-            textAlign: TextAlign.center,
           ),
-          const SizedBox(height: 32),
-          Text(
-            _formatTime(controller.remaining),
-            style: const TextStyle(
-              fontSize: 80,
-              fontWeight: FontWeight.bold,
+          const SizedBox(height: 24),
+          SizedBox(
+            height: 96,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                isOver
+                    ? '${_formatTime(Duration(seconds: over.inSeconds))} over'
+                    : _formatTime(controller.remaining),
+                style: const TextStyle(
+                  fontSize: 80,
+                  fontWeight: FontWeight.bold,
+                ),
+                textAlign: TextAlign.center,
+              ),
             ),
-            textAlign: TextAlign.center,
           ),
-          const SizedBox(height: 32),
+          // Always takes its space, so the buttons stay put.
+          Visibility(
+            visible: isOver,
+            maintainSize: true,
+            maintainAnimation: true,
+            maintainState: true,
+            child: Text(
+              'Next: ${session.upcomingPhase.label}',
+              style: const TextStyle(fontSize: 24),
+            ),
+          ),
+          const SizedBox(height: 24),
           Wrap(
             spacing: 12,
             runSpacing: 12,
@@ -489,17 +553,25 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
                 ),
                 child: const Text('Custom'),
               ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
               ElevatedButton(
-                onPressed: controller.skip,
-                style: ElevatedButton.styleFrom(
-                  textStyle: const TextStyle(fontSize: 20),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 24,
-                    vertical: 16,
-                  ),
-                ),
-                child: const Text('Skip Phase'),
+                onPressed: controller.switchPhase,
+                style: _wideButton,
+                child: Text(isOver ? 'Switch' : 'Switch now'),
               ),
+              if (isOver) ...[
+                const SizedBox(width: 12),
+                ElevatedButton(
+                  onPressed: controller.skipUpcoming,
+                  style: _wideButton,
+                  child: const Text('Skip'),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 40),
@@ -532,6 +604,15 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
             ],
           ),
         ],
+      ),
+    );
+    // Centred when it fits; scrolls on a short screen instead of overflowing.
+    return LayoutBuilder(
+      builder: (context, box) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: box.maxHeight),
+          child: content,
+        ),
       ),
     );
   }
@@ -671,6 +752,35 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
               Text('${s.warningTime} $unit'),
             ],
           ),
+        // macOS and iOS never wait for a confirmed switch.
+        if (widget.reminders.apple == null) ...[
+          SwitchListTile(
+            title: const Text('Confirm each switch'),
+            subtitle:
+                const Text("The timer waits until you say you've switched."),
+            value: s.confirmSwitches,
+            onChanged: (v) => update(s.copyWith(confirmSwitches: v)),
+          ),
+          if (s.confirmSwitches)
+            Row(
+              children: [
+                const Text('Remind me every:'),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Slider(
+                    value: inRange(s.nudgeMinutes, 1, 30),
+                    min: 1,
+                    max: 30,
+                    divisions: 29,
+                    label: s.nudgeMinutes.toString(),
+                    onChanged: (v) =>
+                        update(s.copyWith(nudgeMinutes: v.round())),
+                  ),
+                ),
+                Text('${s.nudgeMinutes} $unit'),
+              ],
+            ),
+        ],
         const SizedBox(height: 16),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -714,10 +824,12 @@ class SettingsScreen extends StatelessWidget {
     super.key,
     required this.themeMode,
     required this.onThemeModeChanged,
+    required this.exactAlarm,
   });
 
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
+  final ExactAlarm exactAlarm;
 
   @override
   Widget build(BuildContext context) {
@@ -796,6 +908,7 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
           ],
+          if (exactAlarm.supported) _ExactAlarmSection(exactAlarm: exactAlarm),
           const Divider(),
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
@@ -840,6 +953,94 @@ class SettingsScreen extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Whether Android lets Uptime set exact alarms, checked again when the app
+/// returns from Android's setting. Empty where there is no such setting.
+class _ExactAlarmSection extends StatefulWidget {
+  const _ExactAlarmSection({required this.exactAlarm});
+
+  final ExactAlarm exactAlarm;
+
+  @override
+  State<_ExactAlarmSection> createState() => _ExactAlarmSectionState();
+}
+
+class _ExactAlarmSectionState extends State<_ExactAlarmSection>
+    with WidgetsBindingObserver {
+  bool _hasSetting = false;
+  bool? _granted;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refresh();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  Future<void> _refresh() async {
+    try {
+      final hasSetting = await widget.exactAlarm.hasSetting();
+      if (mounted) setState(() => _hasSetting = hasSetting);
+      if (!hasSetting) return;
+      final granted = await widget.exactAlarm.isGranted();
+      if (mounted) setState(() => _granted = granted);
+    } catch (e) {
+      print('[ERROR] Failed to check the exact alarm permission: $e');
+    }
+  }
+
+  Future<void> _open() async {
+    try {
+      await widget.exactAlarm.openSettings();
+    } catch (e) {
+      print('[ERROR] Failed to open the exact alarm setting: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_hasSetting) return const SizedBox.shrink();
+    final granted = _granted;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Divider(),
+        // Read out apart from the line below it, as the other headings are.
+        Semantics(
+          container: true,
+          child: const Padding(
+            padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Text(
+              'Reminders',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ),
+        ListTile(
+          title: const Text('Reminders on time'),
+          subtitle: granted == null
+              ? null
+              : Text(granted ? 'On' : 'Off: reminders may be late'),
+          onTap: _open,
+        ),
+      ],
     );
   }
 }
