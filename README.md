@@ -44,7 +44,7 @@ Uptime fixes that. Set how long you want to sit and stand (and, if you like, tak
 
 - ⏱️ **Sit / Stand cycles.** Set your own durations for each phase.
 - 🚶 **Optional walk phase.** Add a walk break every *N* cycles.
-- 🔔 **Reliable reminders.** Notifications when a phase is about to end and when it switches. On Android they are scheduled with exact alarms so they fire on time.
+- 🔔 **Reliable reminders.** Notifications when a phase is about to end and when it's over. On Android they are scheduled with exact alarms so they fire on time.
 - ✋ **Confirm and nudges.** By default the timer waits in the phase, counting over, until you say you've switched, and reminds you every few minutes (5 by default) until you do. Turn off *Confirm each switch* in the setup screen to switch automatically instead. Not on macOS or iOS, which always switch automatically.
 - 😴 **Answer from the notification.** Switch, Skip or Pause when a phase is over, or Delay the phase by 5 or 10 minutes from the warning. On Android this works without opening the app.
 - 📥 **System tray (Windows, Linux).** Turn on *Close to system tray* in Settings and Uptime keeps running, and reminding you, after you close the window.
