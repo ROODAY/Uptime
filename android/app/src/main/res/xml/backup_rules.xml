@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 and older; data_extraction_rules.xml says the same for newer ones. A timer
-     restored days later or on another phone would be hours over. Settings are backed up. -->
-<full-backup-content>
-    <exclude domain="sharedpref" path="uptime_timer.xml" />
-</full-backup-content>

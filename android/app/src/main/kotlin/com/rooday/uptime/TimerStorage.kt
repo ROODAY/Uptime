@@ -22,7 +22,6 @@ data class TimerState(
  */
 object TimerStorage {
     private const val TAG = "TimerStorage"
-    // Kept out of backups by name, in res/xml.
     private const val FILE = "uptime_timer"
     private const val KEY = "state"
     private const val KEY_ALARM_AT = "alarmAt"
