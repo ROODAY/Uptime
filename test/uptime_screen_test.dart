@@ -68,6 +68,19 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('custom add time keeps at most three digits', (tester) async {
+    await open(tester);
+    await tap(tester, 'Start');
+    await tester.pump();
+    await tap(tester, 'Custom');
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '120000000000');
+    await tap(tester, 'OK');
+    await tester.pumpAndSettle();
+    expect(controller.remaining, const Duration(minutes: 150));
+    await close(tester);
+  });
+
   testWidgets('add, skip, pause, resume and stop', (tester) async {
     await open(tester);
     await tap(tester, 'Start');

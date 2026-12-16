@@ -451,7 +451,10 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
                         content: TextField(
                           controller: field,
                           keyboardType: TextInputType.number,
+                          // Keeps the end time in range.
+                          maxLength: 3,
                           decoration: InputDecoration(
+                            counterText: '',
                             hintText: useSeconds ? 'Seconds' : 'Minutes',
                           ),
                         ),
