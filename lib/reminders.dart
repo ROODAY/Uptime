@@ -84,6 +84,57 @@ class DueReminders {
   }
 }
 
+/// When Android shows [r]. The plugin drops milliseconds, so this rounds up to
+/// a whole second: an alert must not come before its phase has ended.
+DateTime androidDue(Reminder r) => DateTime.fromMillisecondsSinceEpoch(
+    (r.at.millisecondsSinceEpoch / 1000).ceil() * 1000,
+    isUtc: true);
+
+// Due seconds wrap after 17 years, which keeps ids within 32 bits.
+const _idSeconds = 0x20000000;
+
+/// The same alert gets the same id in every plan. The last two bits hold the
+/// kind and are never 3, which keeps ids clear of the test alert's 999.
+int androidId(Reminder r) =>
+    androidDue(r).millisecondsSinceEpoch ~/ 1000 % _idSeconds * 4 +
+    r.kind.index;
+
+/// What to change when a plan is delivered again and alarms with the ids
+/// [pending] are still waiting. Pure: no plugin.
+///
+/// Android delays an alarm set for less than 5 seconds ahead, so a pending
+/// one due within [soon] is left alone, as is one that has only just come due
+/// and may still be on its way. All others are set again even if pending: a
+/// force stop drops the alarms but not the plugin's list of them.
+({List<int> cancel, List<Reminder> set}) androidChanges(
+  List<Reminder> plan,
+  Iterable<int> pending,
+  DateTime now, {
+  Duration soon = const Duration(seconds: 10),
+}) {
+  if (plan.isEmpty) return (cancel: [...pending], set: const []);
+  final waiting = pending.toSet();
+  final planned = {for (final r in plan) androidId(r)};
+  // Rounded up like the due times: a phase may have ended already although
+  // its alarm is due at the next whole second.
+  final nowSeconds = (now.millisecondsSinceEpoch / 1000).ceil();
+  bool justDue(int id) =>
+      (nowSeconds - id ~/ 4) % _idSeconds <= soon.inSeconds;
+  return (
+    cancel: [
+      for (final id in waiting)
+        if (!planned.contains(id) && !justDue(id)) id,
+    ],
+    set: [
+      for (final r in plan)
+        if (androidDue(r).isAfter(now) &&
+            (!waiting.contains(androidId(r)) ||
+                androidDue(r).difference(now) > soon))
+          r,
+    ],
+  );
+}
+
 /// The plugin only calls this from a background isolate for actions that
 /// don't open the app. Ours all do, so there is nothing to handle there.
 @pragma('vm:entry-point')
@@ -294,10 +345,19 @@ class Reminders implements ReminderSink {
 
   Future<void> _deliverAndroid(
       List<Reminder> plan, bool clearShown, bool Function() isCurrent) async {
+    var pending = const <int>[];
     if (clearShown) {
       await _plugin.cancelAll();
-    } else {
+    } else if (plan.isEmpty) {
       await _plugin.cancelAllPendingNotifications();
+    } else {
+      pending = [
+        for (final p in await _plugin.pendingNotificationRequests()) p.id,
+      ];
+    }
+    final changes = androidChanges(plan, pending, DateTime.now());
+    for (final id in changes.cancel) {
+      await _plugin.cancel(id);
     }
     if (plan.isEmpty || !isCurrent()) return;
     if (!(await Permission.notification.status).isGranted) {
@@ -308,14 +368,14 @@ class Reminders implements ReminderSink {
     final mode = exact
         ? AndroidScheduleMode.exactAllowWhileIdle
         : AndroidScheduleMode.inexactAllowWhileIdle;
-    for (final r in plan) {
+    for (final r in changes.set) {
       if (!isCurrent()) return;
       try {
         await _plugin.zonedSchedule(
-          _androidId(r),
+          androidId(r),
           r.title,
           r.body,
-          tz.TZDateTime.from(r.at, tz.UTC),
+          tz.TZDateTime.from(androidDue(r), tz.UTC),
           NotificationDetails(android: _androidDetails(r)),
           androidScheduleMode: mode,
         );
@@ -324,11 +384,6 @@ class Reminders implements ReminderSink {
       }
     }
   }
-
-  /// Warnings get their own range so a renumbered one can't replace a
-  /// visible switch alert.
-  int _androidId(Reminder r) =>
-      r.kind == ReminderKind.warning ? 1000 + r.id : r.id;
 
   AndroidNotificationDetails _androidDetails(Reminder r) {
     final isWarning = r.kind == ReminderKind.warning;

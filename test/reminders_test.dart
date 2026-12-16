@@ -236,6 +236,104 @@ void main() {
     });
   });
 
+  group('Android alarms', () {
+    final now = DateTime.utc(2026, 1, 1, 9);
+    Reminder at(int ms, {ReminderKind kind = ReminderKind.phaseSwitch}) =>
+        Reminder(
+          id: 1,
+          kind: kind,
+          at: now.add(Duration(milliseconds: ms)),
+          phase: Phase.sit,
+          clearAfter: const Duration(minutes: 1),
+          useSeconds: false,
+        );
+
+    test('due times round up, so none comes before its phase ends', () {
+      expect(androidDue(at(0)), now);
+      expect(androidDue(at(1)), now.add(const Duration(seconds: 1)));
+      expect(androidDue(at(950)), now.add(const Duration(seconds: 1)));
+      expect(androidDue(at(1000)), now.add(const Duration(seconds: 1)));
+    });
+
+    test('an id depends on kind and due time, not on place in the plan', () {
+      final session = TimerSession.start(const TimerSettings(), now);
+      final early = planReminders(session, now);
+      final later =
+          planReminders(session, now.add(const Duration(minutes: 40)));
+      expect(later.length, lessThan(early.length));
+      expect({for (final r in early) androidId(r)},
+          containsAll([for (final r in later) androidId(r)]));
+    });
+
+    test('ids are unique, fit 32 bits and miss the test id', () {
+      final ids = <int>{};
+      var count = 0;
+      for (final ms in [0, 1000, 249000, 1000 * 0x1fffffff]) {
+        for (final kind in ReminderKind.values) {
+          ids.add(androidId(at(ms, kind: kind)));
+          count++;
+        }
+      }
+      expect(ids.length, count);
+      expect(ids.every((id) => id >= 0 && id <= 0x7fffffff), isTrue);
+      // 999 is the test alert: no kind can produce it.
+      expect(999 % 4, greaterThanOrEqualTo(ReminderKind.values.length));
+    });
+
+    test('a pending alarm due soon is left alone; the rest are set again', () {
+      final soon = at(3000);
+      final far = at(60000);
+      final changes =
+          androidChanges([soon, far], [androidId(soon), androidId(far)], now);
+      expect(changes.cancel, isEmpty);
+      expect(changes.set, [far]);
+    });
+
+    test('alarms missing from the saved list are set, even if due soon', () {
+      final soon = at(3000);
+      final far = at(60000);
+      expect(androidChanges([soon, far], const [], now).set, [soon, far]);
+    });
+
+    test('an alert whose time has passed is not set again', () {
+      final passed = at(-500);
+      expect(androidChanges([passed], const [], now).set, isEmpty);
+    });
+
+    test('a pending alarm that has only just come due may still fire', () {
+      final passed = at(-500);
+      final changes = androidChanges([at(60000)], [androidId(passed)], now);
+      expect(changes.cancel, isEmpty);
+    });
+
+    test('a phase that has just ended keeps its alarm until it fires', () {
+      // Ended at 9:00:00.2 and is due at 9:00:01; it is now 9:00:00.6.
+      final passed = at(200);
+      final changes = androidChanges([at(60000)], [androidId(passed)],
+          now.add(const Duration(milliseconds: 600)));
+      expect(changes.cancel, isEmpty);
+    });
+
+    test('pending alarms outside the plan are cancelled', () {
+      final keep = at(60000);
+      final soon = androidId(at(3000));
+      final far = androidId(at(90000));
+      final old = androidId(at(-60000));
+      // 1 and 1001 are ids from before they were made from the due time.
+      final changes = androidChanges(
+          [keep], [androidId(keep), soon, far, old, 1, 1001], now);
+      expect(changes.cancel, [soon, far, old, 1, 1001]);
+      expect(changes.set, [keep]);
+    });
+
+    test('an empty plan cancels every pending alarm', () {
+      final pending = [androidId(at(-500)), androidId(at(3000)), 1];
+      final changes = androidChanges(const [], pending, now);
+      expect(changes.cancel, pending);
+      expect(changes.set, isEmpty);
+    });
+  });
+
   group('DueReminders', () {
     final base = DateTime.utc(2026, 1, 1, 9);
     Reminder at(int id, int seconds,
