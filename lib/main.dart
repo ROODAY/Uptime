@@ -394,33 +394,76 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     );
   }
 
+  static final ButtonStyle _wideButton = ElevatedButton.styleFrom(
+    textStyle: const TextStyle(fontSize: 20),
+    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+  );
+
+  IconData _phaseIcon(Phase phase) => switch (phase) {
+        Phase.sit => Icons.airline_seat_recline_normal,
+        Phase.stand => Icons.man,
+        Phase.walk => Icons.directions_walk,
+      };
+
   Widget _buildRunning(TimerSession session) {
     final useSeconds = session.settings.useSeconds;
     final isPaused = session.isPaused;
-    return Center(
+    final isOver = controller.isOver;
+    final over = controller.over;
+    final content = Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Text(
-            'Current Phase: '
-            '${session.phase.label}',
-            style: const TextStyle(
-              fontSize: 40,
-              fontWeight: FontWeight.bold,
+          SizedBox(
+            height: 48,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(_phaseIcon(session.phase), size: 40),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Current Phase: ${session.phase.label}',
+                    style: const TextStyle(
+                      fontSize: 40,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
             ),
-            textAlign: TextAlign.center,
           ),
-          const SizedBox(height: 32),
-          Text(
-            _formatTime(controller.remaining),
-            style: const TextStyle(
-              fontSize: 80,
-              fontWeight: FontWeight.bold,
+          const SizedBox(height: 24),
+          SizedBox(
+            height: 96,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                isOver
+                    ? '${_formatTime(Duration(seconds: over.inSeconds))} over'
+                    : _formatTime(controller.remaining),
+                style: const TextStyle(
+                  fontSize: 80,
+                  fontWeight: FontWeight.bold,
+                ),
+                textAlign: TextAlign.center,
+              ),
             ),
-            textAlign: TextAlign.center,
           ),
-          const SizedBox(height: 32),
+          // Always takes its space, so the buttons stay put.
+          Visibility(
+            visible: isOver,
+            maintainSize: true,
+            maintainAnimation: true,
+            maintainState: true,
+            child: Text(
+              'Next: ${session.upcomingPhase.label}',
+              style: const TextStyle(fontSize: 24),
+            ),
+          ),
+          const SizedBox(height: 24),
           Wrap(
             spacing: 12,
             runSpacing: 12,
@@ -490,17 +533,25 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
                 ),
                 child: const Text('Custom'),
               ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
               ElevatedButton(
                 onPressed: controller.switchPhase,
-                style: ElevatedButton.styleFrom(
-                  textStyle: const TextStyle(fontSize: 20),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 24,
-                    vertical: 16,
-                  ),
-                ),
-                child: const Text('Skip Phase'),
+                style: _wideButton,
+                child: Text(isOver ? 'Switch' : 'Switch now'),
               ),
+              if (isOver) ...[
+                const SizedBox(width: 12),
+                ElevatedButton(
+                  onPressed: controller.skipUpcoming,
+                  style: _wideButton,
+                  child: const Text('Skip'),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 40),
@@ -533,6 +584,15 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
             ],
           ),
         ],
+      ),
+    );
+    // Centred when it fits; scrolls on a short screen instead of overflowing.
+    return LayoutBuilder(
+      builder: (context, box) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: box.maxHeight),
+          child: content,
+        ),
       ),
     );
   }
@@ -672,6 +732,35 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
               Text('${s.warningTime} $unit'),
             ],
           ),
+        // macOS and iOS never wait for a confirmed switch.
+        if (widget.reminders.apple == null) ...[
+          SwitchListTile(
+            title: const Text('Confirm each switch'),
+            subtitle:
+                const Text("The timer waits until you say you've switched."),
+            value: s.confirmSwitches,
+            onChanged: (v) => update(s.copyWith(confirmSwitches: v)),
+          ),
+          if (s.confirmSwitches)
+            Row(
+              children: [
+                const Text('Remind me every:'),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Slider(
+                    value: inRange(s.nudgeMinutes, 1, 30),
+                    min: 1,
+                    max: 30,
+                    divisions: 29,
+                    label: s.nudgeMinutes.toString(),
+                    onChanged: (v) =>
+                        update(s.copyWith(nudgeMinutes: v.round())),
+                  ),
+                ),
+                Text('${s.nudgeMinutes} $unit'),
+              ],
+            ),
+        ],
         const SizedBox(height: 16),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,

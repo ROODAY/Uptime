@@ -113,6 +113,12 @@ class TimerController extends ChangeNotifier {
 
   Duration get remaining => session?.remaining(_clock()) ?? Duration.zero;
 
+  /// Waiting for a switch, as of now.
+  bool get isOver => session?.isOver(_clock()) ?? false;
+
+  /// Zero unless [isOver].
+  Duration get over => session?.over(_clock()) ?? Duration.zero;
+
   /// Completes when pending saves and reminder updates have finished.
   Future<void> get idle async {
     await _saveQueue;
