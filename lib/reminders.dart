@@ -224,7 +224,9 @@ class Reminders implements ReminderSink {
   /// after sleep is noticed. Then only the latest alert due is shown.
   void _arm(int generation) {
     final now = _clock();
-    final next = _schedule.nextAfter(now);
+    // From what was handled, not from now: an alert may have come due since,
+    // and is then shown at once.
+    final next = _schedule.nextAfter(_handled.isAfter(now) ? now : _handled);
     if (next == null) return;
     final wait = next.difference(now);
     const longest = Duration(seconds: 15);

@@ -59,6 +59,7 @@ class FakePlugin extends Fake implements FlutterLocalNotificationsPlugin {
   final DateTime Function() clock;
   final shown = <Shown>[];
   final methods = <String>[];
+  Duration cancelAllTakes = Duration.zero;
   late DidReceiveNotificationResponseCallback respond;
 
   @override
@@ -84,7 +85,12 @@ class FakePlugin extends Fake implements FlutterLocalNotificationsPlugin {
   Future<void> cancel(int id, {String? tag}) async => methods.add('cancel');
 
   @override
-  Future<void> cancelAll() async => methods.add('cancelAll');
+  Future<void> cancelAll() async {
+    methods.add('cancelAll');
+    if (cancelAllTakes > Duration.zero) {
+      await Future<void>.delayed(cancelAllTakes);
+    }
+  }
 }
 
 void main() {
@@ -362,6 +368,43 @@ void main() {
       await tester.pump(minute * 10);
       expect([for (final s in plugin.shown) s.body],
           ["You're 35 min over.", "You're 40 min over."]);
+      await close();
+    });
+
+    testWidgets('a timer that fires a moment early does not delay the alert',
+        (tester) async {
+      await open(tester);
+      await r.follow(planAlerts(
+          TimerSession.start(const TimerSettings(), clock()), clock()));
+      final real = clock;
+      var early = true;
+      clock = () {
+        final now = real();
+        if (!early || now.isBefore(t0.add(minute * 25))) return now;
+        early = false;
+        return now.subtract(const Duration(microseconds: 1));
+      };
+      await tester.pump(minute * 26);
+      expect(early, isFalse);
+      expect(shown(), [(minute * 25, 'Standing soon', '5 min of sitting left.')]);
+      await close();
+    });
+
+    testWidgets('an alert due while old ones are cleared is shown after that',
+        (tester) async {
+      await open(tester);
+      const second = Duration(seconds: 1);
+      final session = TimerSession.start(
+          const TimerSettings(), t0.subtract(minute * 25 - second));
+      plugin.cancelAllTakes = second * 2;
+      final done = r.follow(planAlerts(session, clock()));
+      await tester.pump();
+      // Only that first clear is slow.
+      plugin.cancelAllTakes = Duration.zero;
+      await tester.pump(second * 2);
+      await done;
+      await tester.pump(second);
+      expect(shown(), [(second * 2, 'Standing soon', '5 min of sitting left.')]);
       await close();
     });
 
