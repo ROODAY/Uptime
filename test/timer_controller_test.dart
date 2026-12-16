@@ -674,6 +674,74 @@ void main() {
       expectSaved();
     });
 
+    test('Switch on an alert and in the app: one switch', () async {
+      backend.notify = false;
+      await handleTap(background, tapFor(AlertAction.switchPhase, m(31)));
+      now = m(32);
+      c.switchPhase();
+      await c.idle;
+      expect((c.session!.phase, c.session!.phaseEndsAt), (Phase.stand, m(61)));
+      expect(app.commits, isEmpty);
+      expectSaved();
+    });
+
+    test('Skip on an alert and in the app passes over one phase', () async {
+      c.stop();
+      c.updateSettings(walks);
+      c.start();
+      await c.idle;
+      backend.notify = false;
+      await handleTap(background, tapFor(AlertAction.skip, m(31)));
+      now = m(32);
+      c.skipUpcoming();
+      await c.idle;
+      expect((c.session!.phase, c.session!.upcomingPhase),
+          (Phase.sit, Phase.walk));
+      expectSaved();
+    });
+
+    test('Delay on an alert and Switch in the app both count', () async {
+      backend.notify = false;
+      await handleTap(background, tapFor(AlertAction.delay5, m(26)));
+      now = m(27);
+      c.switchPhase();
+      await c.idle;
+      expect((c.session!.phase, c.session!.phaseEndsAt), (Phase.stand, m(57)));
+      expect(c.session!.controls, 2);
+      expectSaved();
+    });
+
+    test('two Switches in the app both count after a Delay on an alert',
+        () async {
+      backend.notify = false;
+      await handleTap(background, tapFor(AlertAction.delay5, m(26)));
+      now = m(27);
+      c.switchPhase();
+      now = m(28);
+      c.switchPhase();
+      await c.idle;
+      expect((c.session!.phase, c.session!.phaseEndsAt), (Phase.sit, m(58)));
+      expect(c.session!.controls, 3);
+      expectSaved();
+    });
+
+    test('a Switch that could not be saved is not repeated after a tap',
+        () async {
+      backend.notify = false;
+      final tap = tapFor(AlertAction.switchPhase, m(31));
+      app.beforeCommit = () => throw Exception('disk full');
+      now = m(32);
+      c.switchPhase();
+      await c.idle;
+      app.beforeCommit = null;
+      await handleTap(background, tap);
+      now = m(33);
+      c.addTime(const Duration(minutes: 5));
+      await c.idle;
+      expect((c.session!.phase, c.session!.phaseEndsAt), (Phase.stand, m(66)));
+      expectSaved();
+    });
+
     test('stop wins over a tap', () async {
       backend.notify = false;
       await handleTap(background, tapFor(AlertAction.delay5, m(26)));

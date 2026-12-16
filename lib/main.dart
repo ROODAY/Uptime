@@ -47,10 +47,12 @@ Future<void> main() async {
     print('[ERROR] Failed to initialize desktop tray: $e');
   }
   final reminders = Reminders();
-  final android = Platform.isAndroid ? AndroidTimerStore() : null;
   final TimerStore store = reminders.apple?.store ??
-      android ??
-      (InstanceLock.isPrimary ? PrefsTimerStore() : MemoryTimerStore());
+      (Platform.isAndroid
+          ? AndroidTimerStore()
+          : InstanceLock.isPrimary
+              ? PrefsTimerStore()
+              : MemoryTimerStore());
   final controller = TimerController(
     store: store,
     reminders: reminders,
@@ -61,7 +63,7 @@ Future<void> main() async {
   } catch (e) {
     print('[ERROR] Failed to load the timer: $e');
   }
-  android?.repair();
+  if (Platform.isAndroid) repairAndroidReminders();
   runApp(MainApp(controller: controller, reminders: reminders));
   // After load, so a tap that launched the app finds its session. Not
   // awaited: it must never delay or prevent the app opening.
@@ -192,6 +194,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     super.didChangeAppLifecycleState(state);
     if (state == AppLifecycleState.resumed) {
       controller.appReturned();
+      if (Platform.isAndroid) repairAndroidReminders();
     }
   }
 

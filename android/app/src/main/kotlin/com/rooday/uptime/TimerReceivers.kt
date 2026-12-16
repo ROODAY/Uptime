@@ -1,9 +1,12 @@
 package com.rooday.uptime
 
+import android.app.ActivityManager
 import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.util.Log
 
 /** Gets the chain's alarm, and whatever may have broken the chain. */
 class ChainReceiver : BroadcastReceiver() {
@@ -11,7 +14,7 @@ class ChainReceiver : BroadcastReceiver() {
         when (intent.action) {
             null -> AlertChain.onAlarm(context)
             AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED ->
-                AlertChain.arm(context)
+                AlertChain.repair(context, showMissed = false, exactJustAllowed = true)
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 AlertChain.repair(context, showMissed = true)
                 if (TimerStorage.read(context) == null) {
@@ -22,7 +25,23 @@ class ChainReceiver : BroadcastReceiver() {
             Intent.ACTION_BOOT_COMPLETED,
             "android.intent.action.QUICKBOOT_POWERON",
             "com.htc.intent.action.QUICKBOOT_POWERON",
-            -> AlertChain.repair(context, showMissed = true)
+            -> AlertChain.repair(context, showMissed = !afterForceStop(context))
+        }
+    }
+
+    /**
+     * From Android 15 an app also gets BOOT_COMPLETED when it first starts after a force stop.
+     * That is no restart: what was missed stays missed, only the alarm is set again.
+     */
+    private fun afterForceStop(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return false
+        return try {
+            val activities =
+                context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            activities.getHistoricalProcessStartReasons(1).firstOrNull()?.wasForceStopped() == true
+        } catch (e: Exception) {
+            Log.e("ChainReceiver", "Could not read why the app started", e)
+            false
         }
     }
 }

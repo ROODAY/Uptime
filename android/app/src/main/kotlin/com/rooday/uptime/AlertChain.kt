@@ -14,7 +14,6 @@ import android.util.Log
 object AlertChain {
     private const val TAG = "AlertChain"
     private const val ALARM_REQUEST = 1
-    private const val NEAR_MS = 10_000L
 
     /**
      * Saves the timer ([TimerStorage.commit]), then sets its alarm, clears the last alert if
@@ -40,11 +39,6 @@ object AlertChain {
         revision
     }
 
-    /** Sets the one alarm, or cancels it if nothing is next. */
-    fun arm(context: Context) = synchronized(TimerStorage) {
-        arm(context, TimerStorage.read(context), System.currentTimeMillis())
-    }
-
     /** Arms first, then marks handled and shows what is due. */
     fun onAlarm(context: Context) = synchronized(TimerStorage) {
         val now = System.currentTimeMillis()
@@ -54,45 +48,59 @@ object AlertChain {
     }
 
     /**
-     * Sets the alarm again unless the right one is about to go off or just did: Android
-     * postpones one set only seconds ahead. Without exact alarms it is always set again, as
-     * taking that permission away drops the alarm but not its PendingIntent. With
-     * [showMissed], also shows the latest alert that came due unseen.
+     * Sets the alarm again in case it was lost ([planRepair]). [exactJustAllowed] when Android
+     * reports that exact alarms are allowed now. With [showMissed], also shows the latest alert
+     * that came due unseen.
      */
-    fun repair(context: Context, showMissed: Boolean) = synchronized(TimerStorage) {
+    fun repair(
+        context: Context,
+        showMissed: Boolean,
+        exactJustAllowed: Boolean = false,
+    ) = synchronized(TimerStorage) {
         val now = System.currentTimeMillis()
         val state = TimerStorage.read(context)
-        val next = state?.schedule?.nextAfter(now - NEAR_MS)
-        val leaveAlone = next != null && next <= now + NEAR_MS &&
-            exactAllowed(context) && alarmExists(context)
-        if (!leaveAlone) arm(context, state, now)
-        if (showMissed) deliver(context, state, now)
+        val plan = planRepair(
+            alarm = if (alarmExists(context)) TimerStorage.alarm(context) else null,
+            nextMs = state?.schedule?.nextAfter(now),
+            nowMs = now,
+            exactAllowed = exactAllowed(context),
+            exactJustAllowed = exactJustAllowed,
+            showMissed = showMissed,
+        )
+        if (plan.arm) arm(context, state, now)
+        if (plan.deliver) deliver(context, state, now)
     }
 
+    /** Sets the one alarm, or cancels it if nothing is next. */
     private fun arm(context: Context, state: TimerState?, now: Long) {
         try {
-            val at = state?.schedule?.nextAfter(now)
-            val alarms = alarmManager(context)
-            if (at == null) {
-                pendingIntent(context, PendingIntent.FLAG_NO_CREATE)?.let {
-                    alarms.cancel(it)
-                    it.cancel()
-                }
-                return
-            }
-            val pending = pendingIntent(context, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
-            if (exactAllowed(context)) {
-                try {
-                    alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
-                    return
-                } catch (e: SecurityException) {
-                    Log.e(TAG, "Exact alarms were refused; using an inexact one", e)
-                }
-            }
-            alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
+            TimerStorage.saveAlarm(context, setAlarm(context, state?.schedule?.nextAfter(now)))
         } catch (e: Exception) {
             Log.e(TAG, "Could not set the alarm; the next repair tries again", e)
+            TimerStorage.saveAlarm(context, null)
         }
+    }
+
+    private fun setAlarm(context: Context, at: Long?): SetAlarm? {
+        val alarms = alarmManager(context)
+        if (at == null) {
+            pendingIntent(context, PendingIntent.FLAG_NO_CREATE)?.let {
+                alarms.cancel(it)
+                it.cancel()
+            }
+            return null
+        }
+        val pending = pendingIntent(context, PendingIntent.FLAG_UPDATE_CURRENT) ?: return null
+        if (exactAllowed(context)) {
+            try {
+                alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
+                return SetAlarm(at, exact = true)
+            } catch (e: SecurityException) {
+                Log.e(TAG, "Exact alarms were refused; using an inexact one", e)
+            }
+        }
+        alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
+        return SetAlarm(at, exact = false)
     }
 
     private fun deliver(

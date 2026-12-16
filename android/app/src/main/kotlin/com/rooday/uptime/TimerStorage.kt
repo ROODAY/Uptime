@@ -14,7 +14,8 @@ data class TimerState(
 )
 
 /**
- * The timer as Dart last saved it: one JSON string in the preferences file `uptime_timer`.
+ * The timer as Dart last saved it: one JSON string in the preferences file `uptime_timer`,
+ * beside the alarm set for it.
  * [TimerState.session] is opaque here. The schedule is kept as the JSON string Dart wrote
  * and parsed on every read. Every method is synchronized, so a receiver and the method
  * channel can't interleave a read and a write.
@@ -23,6 +24,8 @@ object TimerStorage {
     private const val TAG = "TimerStorage"
     private const val FILE = "uptime_timer"
     private const val KEY = "state"
+    private const val KEY_ALARM_AT = "alarmAt"
+    private const val KEY_ALARM_EXACT = "alarmExact"
 
     /** Null if never written or unreadable. Never throws. */
     @Synchronized
@@ -78,6 +81,31 @@ object TimerStorage {
             Log.e(TAG, "Could not mark an alert handled", e)
             false
         }
+    }
+
+    /** The alarm [AlertChain] last set, or null. */
+    @Synchronized
+    fun alarm(context: Context): SetAlarm? = try {
+        val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        if (!prefs.contains(KEY_ALARM_AT)) {
+            null
+        } else {
+            SetAlarm(prefs.getLong(KEY_ALARM_AT, 0), prefs.getBoolean(KEY_ALARM_EXACT, false))
+        }
+    } catch (e: Exception) {
+        Log.e(TAG, "Could not read which alarm is set", e)
+        null
+    }
+
+    @Synchronized
+    fun saveAlarm(context: Context, alarm: SetAlarm?) {
+        val edit = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+        if (alarm == null) {
+            edit.remove(KEY_ALARM_AT).remove(KEY_ALARM_EXACT)
+        } else {
+            edit.putLong(KEY_ALARM_AT, alarm.atMs).putBoolean(KEY_ALARM_EXACT, alarm.exact)
+        }
+        if (!edit.commit()) Log.e(TAG, "Could not save which alarm is set")
     }
 
     private fun write(

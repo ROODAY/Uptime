@@ -188,10 +188,11 @@ class TimerController extends ChangeNotifier {
   void stop() => _run(_clock(), (_) => (session: null, show: null));
 
   /// Starts the upcoming phase.
-  void switchPhase() => _control((s, now) => s.switchPhase(now));
+  void switchPhase() => _control((s, now) => s.switchPhase(now), samePhase: true);
 
   /// Passes over the upcoming phase.
-  void skipUpcoming() => _control((s, now) => s.skipUpcoming(now));
+  void skipUpcoming() =>
+      _control((s, now) => s.skipUpcoming(now), samePhase: true);
 
   void pause() => _control((s, now) => s.pause(now),
       when: (s) => !s.isPaused, event: SessionEvent.paused);
@@ -243,17 +244,26 @@ class TimerController extends ChangeNotifier {
   }
 
   /// Runs a control on the session as of now. Does nothing without a session.
+  /// With [samePhase] it only counts in the phase it was made in, with the same
+  /// one upcoming: when it is applied again to what another writer saved, that
+  /// writer may already have done it.
   void _control(
     TimerSession Function(TimerSession s, DateTime now) change, {
     bool Function(TimerSession s)? when,
+    bool samePhase = false,
     SessionEvent event = SessionEvent.changed,
   }) {
+    (Phase, Phase, int) place(TimerSession s) =>
+        (s.phase, s.upcomingPhase, s.walkCycles);
     final now = _clock();
-    _catchUp(now);
+    final made = _catchUp(now);
+    if (made == null) return;
+    final madeIn = place(made);
     _run(now, (s) {
       final current = s?.at(now, catchUp: _catchUpRule);
       if (current == null) return null;
       if (when != null && !when(current)) return null;
+      if (samePhase && place(current) != madeIn) return null;
       return (session: change(current, now), show: null);
     }, event: event);
   }

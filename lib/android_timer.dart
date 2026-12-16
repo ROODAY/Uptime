@@ -120,14 +120,14 @@ class AndroidTimerStore extends PrefsTimerStore implements SharedTimerStore {
   @override
   Future<void> saveSession(TimerSession? session) =>
       throw UnsupportedError('Use commit: the session has another writer.');
+}
 
-  /// Sets the alarm for the next alert again, in case it was lost. Never throws.
-  Future<void> repair() async {
-    try {
-      await _channel.invokeMethod<void>('repair');
-    } catch (e) {
-      _log('repair the reminders', e);
-    }
+/// Sets the alarm for the next alert again, in case it was lost. Never throws.
+Future<void> repairAndroidReminders() async {
+  try {
+    await _channel.invokeMethod<void>('repair');
+  } catch (e) {
+    _log('repair the reminders', e);
   }
 }
 

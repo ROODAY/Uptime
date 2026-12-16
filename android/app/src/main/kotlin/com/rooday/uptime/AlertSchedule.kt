@@ -35,6 +35,38 @@ data class Alert(
     internal fun staleAt(nowMs: Long) = clearAfterMs != null && atMs + clearAfterMs <= nowMs
 }
 
+/** The alarm last set. It may have gone off or been lost since. */
+data class SetAlarm(val atMs: Long, val exact: Boolean)
+
+data class Repair(val arm: Boolean, val deliver: Boolean)
+
+/**
+ * What to do to get the chain going again: set the alarm, and show the latest alert that is due
+ * and hasn't been shown. [alarm] is null if none was set or it is known to be gone. [nextMs] is
+ * the next alert's time.
+ *
+ * Android drops exact alarms when they are no longer allowed, so with [exactJustAllowed] too an
+ * exact one is gone. An alert whose alarm is still to come, only late, must not be skipped. One
+ * whose alarm was lost stays missed, unless [showMissed].
+ */
+fun planRepair(
+    alarm: SetAlarm?,
+    nextMs: Long?,
+    nowMs: Long,
+    exactAllowed: Boolean,
+    exactJustAllowed: Boolean,
+    showMissed: Boolean,
+): Repair {
+    val pending = alarm?.takeUnless { it.exact && (exactJustAllowed || !exactAllowed) }
+    // Android postpones an alarm set only seconds ahead, so leave that one alone.
+    val aboutToGoOff = pending != null && pending.atMs == nextMs &&
+        nextMs <= nowMs + NEAR_MS && pending.exact == exactAllowed
+    val late = pending != null && pending.atMs <= nowMs
+    return Repair(arm = !aboutToGoOff, deliver = showMissed || late)
+}
+
+private const val NEAR_MS = 10_000L
+
 /**
  * The alerts to come: some once, then some that go round for ever. Repetition `k >= 0` of a
  * [repeating] alert is at `atMs + k * periodMs`, with the phase end moved the same way if
