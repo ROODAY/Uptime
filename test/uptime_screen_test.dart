@@ -7,6 +7,7 @@ import 'package:Uptime/timer/timer_session.dart';
 import 'package:Uptime/timer/timer_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class FakeSink implements ReminderSink {
@@ -44,6 +45,18 @@ void main() {
   setUp(() {
     now = DateTime.utc(2026, 1, 1, 9);
     store = MemoryTimerStore();
+    // The screen asks Android for notifications; answer yes without a plugin.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('flutter.baseflow.com/permissions/methods'),
+            (call) async => call.method == 'requestPermissions' ? {17: 1} : null);
+  });
+
+  tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('flutter.baseflow.com/permissions/methods'),
+            null);
   });
 
   Future<void> open(WidgetTester tester) async {

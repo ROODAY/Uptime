@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'android_timer.dart';
 import 'desktop_tray.dart';
+import 'exact_alarm.dart';
 import 'instance_lock.dart';
 import 'reminders.dart';
 import 'timer/timer_controller.dart';
@@ -153,10 +154,14 @@ class UptimeScreen extends StatefulWidget {
     required this.reminders,
     required this.themeMode,
     required this.onThemeModeChanged,
+    this.exactAlarm,
   });
 
   final TimerController controller;
   final Reminders reminders;
+
+  /// Null uses the real one.
+  final ExactAlarm? exactAlarm;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
 
@@ -168,6 +173,8 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   bool developerMode = false;
   bool _didRequestPermissions = false;
   bool _wakelockOn = false;
+  Future<void>? _permissionDialog;
+  late final ExactAlarm _exactAlarm = widget.exactAlarm ?? ExactAlarm();
 
   TimerController get controller => widget.controller;
 
@@ -204,7 +211,13 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     if (!_didRequestPermissions) {
       _didRequestPermissions = true;
       // macOS and iOS are asked during setup instead.
-      if (widget.reminders.apple == null) _requestNotificationPermission();
+      if (widget.reminders.apple == null) {
+        // Only a timer already there when the screen first builds counts.
+        final running = controller.session != null;
+        _requestNotificationPermission().then((_) {
+          if (running) return _explainExactAlarm();
+        });
+      }
     }
   }
 
@@ -239,17 +252,19 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
       return problem == null;
     }
     // Windows and Linux don't require notification permissions
-    if (Platform.isWindows || Platform.isLinux) {
+    final platform = Theme.of(context).platform;
+    if (platform == TargetPlatform.windows ||
+        platform == TargetPlatform.linux) {
       return true;
     }
-    
-    final platform = Theme.of(context).platform;
+
     if (platform == TargetPlatform.android) {
       // Request notification permission (required for Android 13+)
       final status = await Permission.notification.request();
       if (!status.isGranted) {
         if (mounted) {
-          showDialog(
+          // Not awaited: starting doesn't wait for it, but the explanation does.
+          _permissionDialog = showDialog<void>(
             context: context,
             builder:
                 (context) => AlertDialog(
@@ -268,35 +283,6 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
         }
         return false;
       }
-      // A session already running had its reminders dropped without
-      // permission: plan them again, without counting as a control.
-      controller.rescheduleReminders();
-      // Request exact alarm permission (required for Android 12+)
-      // Note: This might not be available on all devices, so we check first
-      if (await Permission.scheduleExactAlarm.isDenied) {
-        final alarmStatus = await Permission.scheduleExactAlarm.request();
-        if (!alarmStatus.isGranted && alarmStatus.isPermanentlyDenied) {
-          if (mounted) {
-            showDialog(
-              context: context,
-              builder:
-                  (context) => AlertDialog(
-                    title: const Text('Alarm Permission Recommended'),
-                    content: const Text(
-                      'Exact alarm permissions are recommended for accurate reminders. You can enable it in settings.',
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        child: const Text('OK'),
-                      ),
-                    ],
-                  ),
-            );
-          }
-        }
-        if (alarmStatus.isGranted) controller.rescheduleReminders();
-      }
       return true;
     }
     return false;
@@ -310,6 +296,39 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     }
     if (!mounted || controller.session != null) return;
     controller.start();
+    _explainExactAlarm();
+  }
+
+  /// Once, after the notification request, and never on top of its dialog. It
+  /// never stops the timer, so it is not awaited by Start.
+  Future<void> _explainExactAlarm() async {
+    try {
+      await _permissionDialog;
+      if (!mounted || !await _exactAlarm.shouldExplain() || !mounted) return;
+      final answer = showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Reminders on time'),
+          content: const Text(
+            'Android can hold reminders back to save battery. Allow alarms for Uptime so they come on time. You can change this later in Settings.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Not now'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Open settings'),
+            ),
+          ],
+        ),
+      );
+      await _exactAlarm.markExplained();
+      if (await answer == true) await _exactAlarm.openSettings();
+    } catch (e) {
+      print('[ERROR] Failed to explain the exact alarm permission: $e');
+    }
   }
 
   Future<void> _testNotification() async {
@@ -372,6 +391,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
                   builder: (context) => SettingsScreen(
                     themeMode: widget.themeMode,
                     onThemeModeChanged: widget.onThemeModeChanged,
+                    exactAlarm: _exactAlarm,
                   ),
                 ),
               );
@@ -804,10 +824,12 @@ class SettingsScreen extends StatelessWidget {
     super.key,
     required this.themeMode,
     required this.onThemeModeChanged,
+    required this.exactAlarm,
   });
 
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
+  final ExactAlarm exactAlarm;
 
   @override
   Widget build(BuildContext context) {
@@ -886,6 +908,20 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
           ],
+          if (exactAlarm.supported) ...[
+            const Divider(),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Text(
+                'Reminders',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+            _ExactAlarmTile(exactAlarm: exactAlarm),
+          ],
           const Divider(),
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
@@ -930,6 +966,69 @@ class SettingsScreen extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Whether Android lets Uptime set exact alarms, checked again when the app
+/// returns from Android's setting.
+class _ExactAlarmTile extends StatefulWidget {
+  const _ExactAlarmTile({required this.exactAlarm});
+
+  final ExactAlarm exactAlarm;
+
+  @override
+  State<_ExactAlarmTile> createState() => _ExactAlarmTileState();
+}
+
+class _ExactAlarmTileState extends State<_ExactAlarmTile>
+    with WidgetsBindingObserver {
+  bool? _granted;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refresh();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  Future<void> _refresh() async {
+    try {
+      final granted = await widget.exactAlarm.isGranted();
+      if (mounted) setState(() => _granted = granted);
+    } catch (e) {
+      print('[ERROR] Failed to check the exact alarm permission: $e');
+    }
+  }
+
+  Future<void> _open() async {
+    try {
+      await widget.exactAlarm.openSettings();
+    } catch (e) {
+      print('[ERROR] Failed to open the exact alarm setting: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final granted = _granted;
+    return ListTile(
+      title: const Text('Reminders on time'),
+      subtitle: granted == null
+          ? null
+          : Text(granted ? 'On' : 'Off: reminders may be late'),
+      onTap: _open,
     );
   }
 }
