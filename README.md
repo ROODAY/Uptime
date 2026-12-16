@@ -22,6 +22,7 @@
   <a href="https://rooday.com/Uptime">Website</a> ·
   <a href="#download">Download</a> ·
   <a href="#features">Features</a> ·
+  <a href="#what-works-where">What works where</a> ·
   <a href="#building-from-source">Build</a> ·
   <a href="#contributing">Contributing</a> ·
   <a href="https://github.com/ROODAY/Uptime/issues">Report a bug</a>
@@ -43,14 +44,35 @@ Uptime fixes that. Set how long you want to sit and stand (and, if you like, tak
 
 - ⏱️ **Sit / Stand cycles.** Set your own durations for each phase.
 - 🚶 **Optional walk phase.** Add a walk break every *N* cycles.
-- 🔔 **Reliable reminders.** Notifications when a phase is about to end and when it switches, scheduled with exact alarms so they fire on time.
-- 😴 **Snooze from the notification.** Delay the next phase by 5 or 10 minutes from the reminder (Android, Windows, Linux).
+- 🔔 **Reliable reminders.** Notifications when a phase is about to end and when it switches. On Android they are scheduled with exact alarms so they fire on time.
+- ✋ **Confirm and nudges.** By default the timer waits in the phase, counting over, until you say you've switched, and reminds you every few minutes (5 by default) until you do. Turn off *Confirm each switch* in the setup screen to switch automatically instead. Not on macOS or iOS, which always switch automatically.
+- 😴 **Answer from the notification.** Switch, Skip or Pause when a phase is over, or Delay the phase by 5 or 10 minutes from the warning. On Android this works without opening the app.
 - 📥 **System tray (Windows, Linux).** Turn on *Close to system tray* in Settings and Uptime keeps running, and reminding you, after you close the window.
-- ⏭️ **Full control mid-session.** Add time, skip a phase, pause, or stop at any point.
-- 🛑 **Stops when forgotten.** After 8 hours without using the timer's controls, Uptime stops and lets you know (Android, Windows, Linux).
+- ⏭️ **Full control mid-session.** Add time, switch now, pause, or stop at any point.
 - 💡 **Keep screen on.** Optional, for a desk-side timer display.
 - 🌗 **Light, dark, or system theme.**
 - 🔒 **Private by design.** No accounts, no analytics, no network access. Everything stays on your device.
+
+## What works where
+
+| | Android | Windows | Linux | macOS | iOS |
+| --- | --- | --- | --- | --- | --- |
+| Sit / stand / walk timer | Yes | Yes | Yes | Yes | Yes |
+| Warning and switch reminders | Yes | Yes | Yes | Yes | Yes |
+| Confirm each switch | Yes | Yes | Yes | No | No |
+| Nudges until you answer | Yes | Yes | Yes | No | No |
+| Switch / Skip / Pause buttons on the alert | Yes | Yes | Yes | No | No |
+| Delay 5 / Delay 10 buttons on the warning | Yes | Yes | Yes | Yes | Yes, opens the app |
+| Reminders with the app closed | Yes | No | No | No | Limited |
+| Timer resumes after closing the app | Yes | Yes | Yes | No | Limited |
+| Restored after a restart | Yes | Reopen the app | Reopen the app | No | Untested |
+| System tray | n/a | Yes | Yes | No | n/a |
+
+- **Windows and Linux** deliver reminders from the running app. Closing the window quits it, unless *Close to system tray* is on (it is off by default). Closed, nothing arrives, but reopening shows the timer at the right point.
+- **Android** answers the alert's buttons in the background, without opening the app.
+- **iOS** hands the system about 16 phases of reminders ahead of time and tops them up when the app is open. If they have all passed by the time you open the app, the timer is dropped. The Delay buttons open the app.
+- **macOS** reminders come from the running app. It doesn't resume after quitting, and after sleep it moves on only one phase.
+- **Buttons in the app:** Switch now, Pause, Add time and Stop work on every platform. Skip, and Switch as an answer to a finished phase, only appear when confirming is on, so not on macOS or iOS.
 
 ## Screenshots
 
@@ -82,7 +104,8 @@ Uptime fixes that. Set how long you want to sit and stand (and, if you like, tak
 | Permission | Why |
 | --- | --- |
 | Notifications | To tell you when to switch phases. |
-| Alarms & reminders (exact alarms) | So reminders fire on time instead of being batched by the system. |
+| Alarms & reminders (exact alarms) | So reminders fire on time instead of being batched by the system. Uptime explains this once and doesn't ask again. Without it the timer still works, but reminders may be late. Settings shows whether it is on. |
+| Run at startup | To set reminders again after the phone restarts. |
 | Vibrate | Vibration on reminders. |
 
 Uptime does not request internet access.
@@ -121,8 +144,10 @@ Releases are built and published by GitHub Actions when a version tag is pushed.
 
 ```
 lib/main.dart           # App startup and screens
-lib/timer/              # Timer rules, saved settings and session, reminder planning
-lib/reminders.dart      # Delivers reminders on Android, Windows and Linux
+lib/timer/              # Timer rules, saved settings and session, alert planning
+lib/reminders.dart      # Delivers reminders on Windows and Linux
+lib/android_timer.dart  # Android saved timer, alert buttons and background start
+android/.../kotlin/     # Android alarms and alerts (follow the saved schedule, no timer rules)
 lib/apple_*.dart        # Connects the timer to macOS and iOS reminders
 lib/macos_*.dart lib/ios_*.dart  # macOS and iOS reminders and saved timer
 lib/instance_lock.dart  # Lets only the first desktop copy save
@@ -151,9 +176,10 @@ Contributions are welcome, whether a bug report, a feature idea, or a pull reque
 - [x] Dark mode
 - [ ] Google Play release
 - [x] Remember timer settings between launches
-- [x] Resume a running timer after the app is closed (not on macOS)
+- [x] Resume a running timer after the app is closed (see [what works where](#what-works-where))
 - [x] Restore reminders after a device restart
-- [ ] iOS and macOS
+- [x] Confirm each switch, with nudges (Android, Windows, Linux)
+- [ ] iOS and macOS, including confirming and nudges
 - [x] Automated builds via GitHub Actions
 
 ## Privacy
@@ -163,3 +189,5 @@ Uptime collects no data. No accounts, analytics, ads, or tracking, and everythin
 ## License
 
 Uptime is released under the [MIT License](LICENSE).
+
+The phase icons in Android alerts are Google's [Material icons](https://github.com/google/material-design-icons), used under the Apache License 2.0. See [third_party/material-design-icons/LICENSE](third_party/material-design-icons/LICENSE).
