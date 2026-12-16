@@ -45,7 +45,7 @@ class PlannedPhase {
 }
 
 /// The current phase followed by the ones after it, if nobody touches the
-/// timer. Must follow the same order as _proceedToNextPhase in main.dart.
+/// timer. Must follow the same order as TimerSession.onPhaseEnd.
 List<PlannedPhase> planPhases({
   required String phase,
   required DateTime start,

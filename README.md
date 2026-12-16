@@ -44,9 +44,10 @@ Uptime fixes that. Set how long you want to sit and stand (and, if you like, tak
 - ⏱️ **Sit / Stand cycles.** Set your own durations for each phase.
 - 🚶 **Optional walk phase.** Add a walk break every *N* cycles.
 - 🔔 **Reliable reminders.** Notifications when a phase is about to end and when it switches, scheduled with exact alarms so they fire on time.
-- 😴 **Snooze from the notification.** Delay the next phase by 5 or 10 minutes without opening the app (Android, Windows, Linux).
+- 😴 **Snooze from the notification.** Delay the next phase by 5 or 10 minutes from the reminder (Android, Windows, Linux).
 - 📥 **System tray (Windows, Linux).** Turn on *Close to system tray* in Settings and Uptime keeps running, and reminding you, after you close the window.
 - ⏭️ **Full control mid-session.** Add time, skip a phase, pause, or stop at any point.
+- 🛑 **Stops when forgotten.** After 8 hours without using the timer's controls, Uptime stops and lets you know (Android, Windows, Linux).
 - 💡 **Keep screen on.** Optional, for a desk-side timer display.
 - 🌗 **Light, dark, or system theme.**
 - 🔒 **Private by design.** No accounts, no analytics, no network access. Everything stays on your device.
@@ -119,7 +120,13 @@ Releases are built and published by GitHub Actions when a version tag is pushed.
 ## Project structure
 
 ```
-lib/main.dart           # The app: UI, timer logic, notifications
+lib/main.dart           # App startup and screens
+lib/timer/              # Timer rules, saved settings and session, reminder planning
+lib/reminders.dart      # Delivers reminders on Android, Windows and Linux
+lib/apple_*.dart        # Connects the timer to macOS and iOS reminders
+lib/macos_*.dart lib/ios_*.dart  # macOS and iOS reminders and saved timer
+lib/instance_lock.dart  # Lets only the first desktop copy save
+test/                   # Timer, reminder and screen tests
 assets/                 # Logo and splash artwork
 android/ windows/ ...   # Platform runners
 build_and_release.*     # Manual fallback: build APK + Windows ZIP locally
@@ -143,9 +150,9 @@ Contributions are welcome, whether a bug report, a feature idea, or a pull reque
 - [x] Linux
 - [x] Dark mode
 - [ ] Google Play release
-- [ ] Remember timer settings between launches
-- [ ] Resume a running timer after the app is closed
-- [ ] Restore reminders after a device restart
+- [x] Remember timer settings between launches
+- [x] Resume a running timer after the app is closed (not on macOS)
+- [x] Restore reminders after a device restart
 - [ ] iOS and macOS
 - [x] Automated builds via GitHub Actions
 
