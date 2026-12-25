@@ -41,6 +41,23 @@ There is nothing to bump by hand. CI sets both numbers:
 
 Optional repository variables: `PLAY_TRACK` (`internal`, `alpha` = closed testing, `beta` = open testing, `production`) and `PLAY_RELEASE_STATUS` (`draft` until the app has been published once, then `completed`).
 
+### Store builds
+
+The workflow builds the Play bundle with `--dart-define=STORE=play`. Only that build has "Rate Uptime" in Settings and may ask Play for its rating card ([`lib/rating.dart`](../lib/rating.dart)). The APK on GitHub and local builds have neither. To try them locally, add the same flag. Play only shows the card to a copy installed from Play.
+
+## Signing Android builds locally
+
+A release build needs the upload keystore. Keep it outside the repository and create `android/key.properties` (ignored by git):
+
+```properties
+storeFile=C:/path/to/uptime-key.jks
+storePassword=...
+keyAlias=...
+keyPassword=...
+```
+
+Every worktree needs its own copy of this file. Debug builds don't need it: they use the ID `com.rooday.uptime.debug` and the name "Uptime Debug".
+
 ## Manual releases
 
 The scripts below build the same artifacts locally.
@@ -51,7 +68,7 @@ Use these only if CI is unavailable. They read `version:` from `pubspec.yaml`, s
 .\build_and_release.ps1
 ```
 
-This builds the Android APK and a Windows ZIP into `releases/` and prints the commands to tag and publish a GitHub Release. Upload the files and mark alpha/beta versions as pre-releases. To upload to Play by hand, also run `flutter build appbundle --release --build-number=<higher than the last upload>`.
+This builds the Android APK and a Windows ZIP into `releases/` and prints the commands to tag and publish a GitHub Release. Upload the files and mark alpha/beta versions as pre-releases. To upload to Play by hand, also run `flutter build appbundle --release --dart-define=STORE=play --build-number=<higher than the last upload>`.
 
 ## Building and Testing on Windows
 

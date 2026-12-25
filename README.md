@@ -137,7 +137,7 @@ flutter build windows --release
 flutter build linux --release
 ```
 
-Release builds for Android are signed using `android/key.properties`, which is not committed. Without it, use `flutter run` or a debug build.
+Release builds for Android are signed using `android/key.properties`, which is not committed. Without it, use `flutter run` or a debug build. Debug builds are a separate app, "Uptime Debug", so they install beside the real one.
 
 Releases are built and published by GitHub Actions when a version tag is pushed. For versioning, releases, Windows code signing, and troubleshooting, see **[docs/BUILDING.md](docs/BUILDING.md)**.
 
@@ -149,6 +149,8 @@ lib/timer/              # Timer rules, saved settings and session, alert plannin
 lib/reminders.dart      # Delivers reminders on Windows and Linux
 lib/android_timer.dart  # Android saved timer, alert buttons and background start
 lib/exact_alarm.dart    # Android's exact alarm permission: explained once, then in Settings
+lib/guide.dart          # First-launch guide and the help screen
+lib/rating.dart         # Rating on Google Play, only in the Play build
 android/.../kotlin/     # Android alarms and alerts (follow the saved schedule, no timer rules)
 lib/apple_*.dart        # Connects the timer to macOS and iOS reminders
 lib/macos_*.dart lib/ios_*.dart  # macOS and iOS reminders and saved timer

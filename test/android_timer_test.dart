@@ -219,6 +219,15 @@ void main() {
       });
     });
 
+    test('startedEmpty only on the first launch', () async {
+      final first = make();
+      await first.load();
+      expect(first.startedEmpty, isTrue);
+      final second = make();
+      await second.load();
+      expect(second.startedEmpty, isFalse);
+    });
+
     test('load reads the stored session and commits nothing', () async {
       final s = TimerSession.start(const TimerSettings(), t0);
       stored = {
@@ -325,10 +334,78 @@ void main() {
         'atMs': m(32).millisecondsSinceEpoch,
       });
       expect([for (final c in calls) c.method],
-          ['load', 'commit', 'backgroundDone']);
+          ['load', 'commit', 'addSwitch', 'backgroundDone']);
       final saved = TimerSession.fromJson(
           jsonDecode(stored['session'] as String) as Map<String, Object?>);
       expect((saved.phase, saved.phaseEndsAt), (Phase.stand, m(62)));
+    });
+
+    group('counts a switch', () {
+      Future<int> counted(TimerSession before, TimerSession? after,
+          {int base = 1, required DateTime at}) async {
+        stored = {
+          'exists': true,
+          'revision': 1,
+          'session': jsonEncode(before.toJson()),
+        };
+        final store = make();
+        await store.load();
+        await store.commit(
+            base: base,
+            session: after,
+            schedule: AlertSchedule.empty,
+            plannedAt: at);
+        return named('addSwitch').length;
+      }
+
+      final s = TimerSession.start(const TimerSettings(), t0);
+
+      test('when the phase changes', () async {
+        expect(await counted(s, s.switchPhase(m(32)), at: m(32)), 1);
+      });
+
+      test('not for other controls, a skip back to the same phase or Stop',
+          () async {
+        expect(await counted(s, s.pause(m(5)), at: m(5)), 0);
+        expect(await counted(s, s.addTime(const Duration(minutes: 5), m(5)), at: m(5)), 0);
+        expect(await counted(s, s.skipUpcoming(m(32)), at: m(32)), 0);
+        expect(await counted(s, null, at: m(32)), 0);
+      });
+
+      test('not when another writer was first', () async {
+        expect(await counted(s, s.switchPhase(m(32)), base: 0, at: m(32)), 0);
+      });
+
+      test('not for phases that ended by themselves: Android counts those',
+          () async {
+        final auto = TimerSession.start(
+            const TimerSettings(confirmSwitches: false), t0);
+        expect(auto.at(m(35)).phase, Phase.stand);
+        expect(await counted(auto, auto.at(m(35)).pause(m(35)), at: m(35)), 0);
+      });
+
+      test('and a failure to count does not lose the save', () async {
+
+        stored = {
+          'exists': true,
+          'revision': 1,
+          'session': jsonEncode(s.toJson()),
+        };
+        final store = make();
+        await store.load();
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'addSwitch') throw PlatformException(code: 'no');
+          return 2;
+        });
+        expect(
+            await store.commit(
+                base: 1,
+                session: s.switchPhase(m(32)),
+                schedule: AlertSchedule.empty,
+                plannedAt: m(32)),
+            2);
+        await pumpEventQueue();
+      });
     });
 
     test('in the background: a tap it cannot read or save is still done',

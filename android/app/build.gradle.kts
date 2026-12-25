@@ -34,6 +34,7 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["appName"] = "Uptime"
         // Ship only arm64 for smaller APK; no support for 32-bit or x86.
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -55,6 +56,11 @@ android {
     }
 
     buildTypes {
+        // Its own ID and name, so it installs beside the real app.
+        debug {
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appName"] = "Uptime Debug"
+        }
         release {
             signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
@@ -83,5 +89,7 @@ flutter {
 dependencies {
     // ...existing dependencies...
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    // Play's rating card. Adds no permissions.
+    implementation("com.google.android.play:review:2.0.2")
     testImplementation("junit:junit:4.13.2")
 }

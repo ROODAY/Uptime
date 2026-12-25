@@ -1,5 +1,6 @@
 package com.rooday.uptime
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -20,6 +21,7 @@ class TimerChannel(
     private val onBackgroundReady: () -> Unit = {},
     private val onBackgroundDone: () -> Unit = {},
     private val openPage: (Intent) -> Unit = {},
+    private val askForRating: () -> Unit = {},
 ) : MethodChannel.MethodCallHandler {
     private val channel = MethodChannel(messenger, "com.rooday.uptime/timer")
 
@@ -50,6 +52,19 @@ class TimerChannel(
                 "hasExactAlarmSetting" -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                 "openExactAlarmSetting" -> {
                     openExactAlarmSetting()
+                    null
+                }
+                "switches" -> SwitchCount.read(context)
+                "addSwitch" -> {
+                    SwitchCount.add(context)
+                    null
+                }
+                "askForRating" -> {
+                    askForRating()
+                    null
+                }
+                "openListing" -> {
+                    openListing()
                     null
                 }
                 "backgroundReady", "backgroundDone" -> null
@@ -95,6 +110,17 @@ class TimerChannel(
                 Uri.fromParts("package", context.packageName, null),
             )
         )
+    }
+
+    /** Uptime's page in the Play Store app, or in a browser where there is no Play Store. */
+    private fun openListing() {
+        val id = context.packageName
+        try {
+            openPage(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$id")))
+        } catch (e: ActivityNotFoundException) {
+            val page = "https://play.google.com/store/apps/details?id=$id"
+            openPage(Intent(Intent.ACTION_VIEW, Uri.parse(page)))
+        }
     }
 
     private fun tellOthers() {

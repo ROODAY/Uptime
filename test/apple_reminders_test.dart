@@ -177,6 +177,11 @@ void main() {
   }
 
   Future<void> tap(WidgetTester tester, String label) async {
+    // The setup list builds only what is on screen.
+    if (find.text(label).evaluate().isEmpty) {
+      await tester.scrollUntilVisible(find.text(label), 100,
+          scrollable: find.byType(Scrollable).first);
+    }
     await tester.ensureVisible(find.text(label));
     await tester.tap(find.text(label));
     await tester.runAsync(pumpEventQueue);

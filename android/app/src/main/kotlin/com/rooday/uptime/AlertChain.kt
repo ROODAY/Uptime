@@ -121,6 +121,8 @@ object AlertChain {
             val alert = schedule.due(now, state.handledMs) ?: otherwise ?: return
             if (TimerStorage.markHandled(context, state.revision, now)) {
                 AlertNotifier.show(context, alert)
+                // Without buttons the timer switched by itself; otherwise Dart counts it.
+                if (alert.buttons.isEmpty()) SwitchCount.add(context, now)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Could not show the alert", e)
