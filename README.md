@@ -160,7 +160,7 @@ assets/                 # Logo and splash artwork
 android/ windows/ ...   # Platform runners
 build_and_release.*     # Manual fallback: build APK + Windows ZIP locally
 docs/                   # Developer documentation
-store/play/             # Google Play listing graphics
+store/play/             # Google Play listing: text, graphics and screenshots
 .github/workflows/      # CI and release automation
 ```
 
