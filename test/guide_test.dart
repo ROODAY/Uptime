@@ -52,9 +52,14 @@ void main() {
       expect(await shouldShowGuide(hasSession: false), isFalse);
     });
 
-    test('not after an update with a timer or settings', () async {
+    test('not after an update with a timer, also once it is stopped',
+        () async {
       expect(await shouldShowGuide(hasSession: true), isFalse);
-      SharedPreferences.setMockInitialValues({timerSettingsKey: '{}'});
+      expect(await shouldShowGuide(hasSession: false), isFalse);
+    });
+
+    test('not after an update with anything saved', () async {
+      SharedPreferences.setMockInitialValues({'exact_alarm_explained': true});
       expect(await shouldShowGuide(hasSession: false), isFalse);
     });
   });

@@ -6,7 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'alert_schedule.dart';
 import 'timer_session.dart';
 
-const String timerSettingsKey = 'timer_settings';
+const String _settingsKey = 'timer_settings';
 const String _sessionKey = 'timer_session';
 
 abstract class TimerStore {
@@ -90,7 +90,7 @@ class PrefsTimerStore implements TimerStore {
   Future<TimerSettings> loadSettings() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      return _decodeSettings(prefs.get(timerSettingsKey));
+      return _decodeSettings(prefs.get(_settingsKey));
     } catch (e) {
       // ignore: avoid_print
       print('[ERROR] Failed to load timer settings: $e');
@@ -132,7 +132,7 @@ class PrefsTimerStore implements TimerStore {
   @override
   Future<void> saveSettings(TimerSettings settings) async {
     final prefs = await SharedPreferences.getInstance();
-    final ok = await prefs.setString(timerSettingsKey, _encodeSettings(settings));
+    final ok = await prefs.setString(_settingsKey, _encodeSettings(settings));
     if (!ok) throw Exception('setString returned false');
   }
 

@@ -2,18 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'instance_lock.dart';
-import 'timer/timer_store.dart';
 
 const String _guideSeenKey = 'guide_seen';
 
-/// True on a first launch: the guide hasn't been seen and nothing is saved from
-/// an earlier version. Any failure is logged and counts as no.
+/// True until the guide has been seen, unless anything is saved: then Uptime
+/// was used before the guide existed. Any failure is logged and counts as no.
 Future<bool> shouldShowGuide({required bool hasSession}) async {
-  if (hasSession || !InstanceLock.isPrimary) return false;
+  if (!InstanceLock.isPrimary) return false;
   try {
     final prefs = await SharedPreferences.getInstance();
-    return !(prefs.getBool(_guideSeenKey) ?? false) &&
-        !prefs.containsKey(timerSettingsKey);
+    if (prefs.getKeys().isNotEmpty) return false;
+    if (!hasSession) return true;
+    // Or it would come up once the timer is stopped.
+    await markGuideSeen();
+    return false;
   } catch (e) {
     _log('check whether the guide was seen', e);
     return false;
