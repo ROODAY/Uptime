@@ -5,7 +5,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import 'timer/timer_settings.dart';
 
-/// The picture of [phase] for reminders. Android has its own in res/drawable.
+/// The picture of [phase] for reminders. Android shows its small icon instead.
 String phaseImageAsset(Phase phase) => 'assets/phase_${phase.name}.png';
 
 /// Where the system finds [phaseImageAsset] on Windows, macOS and iOS. Null if

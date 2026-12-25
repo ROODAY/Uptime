@@ -67,7 +67,6 @@ object AlertNotifier {
             val now = System.currentTimeMillis()
             val builder = builder(context, alert.channel)
                 .setSmallIcon(iconFor(alert.icon))
-                .setLargeIcon(pictureFor(alert.icon)?.let { Icon.createWithResource(context, it) })
                 .setContentTitle(alert.title)
                 .setContentText(alert.bodyAt(now))
                 .setContentIntent(contentIntent(context))
@@ -166,13 +165,6 @@ object AlertNotifier {
         "stand" -> R.drawable.ic_stat_stand
         "walk" -> R.drawable.ic_stat_walk
         else -> R.drawable.ic_stat_notify
-    }
-
-    private fun pictureFor(icon: String) = when (icon) {
-        "sit" -> R.drawable.phase_sit
-        "stand" -> R.drawable.phase_stand
-        "walk" -> R.drawable.phase_walk
-        else -> null
     }
 
     private fun contentIntent(context: Context): PendingIntent {
