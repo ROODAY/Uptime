@@ -151,6 +151,23 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('an hour or more shows hours', (tester) async {
+    await store.saveSettings(const TimerSettings(sitMinutes: 75));
+    await open(tester);
+    await tap(tester, 'Start');
+    expect(find.text('1:15:00'), findsOneWidget);
+    now = now.add(const Duration(minutes: 15));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('1:00:00'), findsOneWidget);
+    now = now.add(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('59:59'), findsOneWidget);
+    now = now.add(const Duration(hours: 2, minutes: 4, seconds: 4));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('1:04:05 over'), findsOneWidget);
+    await close(tester);
+  });
+
   testWidgets('opens on a stored running session', (tester) async {
     await store.saveSession(TimerSession.start(
             const TimerSettings(), now.subtract(const Duration(minutes: 10)))
@@ -323,7 +340,7 @@ void main() {
     phoneSize(tester, 360, 640);
     await openOver(tester,
         late: const Duration(hours: 1, minutes: 2, seconds: 34));
-    for (final (label, fontSize) in [('62:34 over', 80.0), ('Current Phase: Sit', 40.0)]) {
+    for (final (label, fontSize) in [('1:02:34 over', 80.0), ('Current Phase: Sit', 40.0)]) {
       final finder = find.text(label);
       expect(finder, findsOneWidget);
       // The painted box, after any scaling, stays inside the 16 px margins.
