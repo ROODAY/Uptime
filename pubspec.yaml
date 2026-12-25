@@ -32,6 +32,9 @@ flutter:
   assets:
     - assets/tray_icon.ico
     - assets/tray_icon.png
+    - assets/phase_sit.png
+    - assets/phase_stand.png
+    - assets/phase_walk.png
 
 flutter_launcher_icons:
   android: true

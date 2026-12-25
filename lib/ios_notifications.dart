@@ -2,6 +2,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import 'phase_image.dart';
+import 'timer/timer_settings.dart';
+
 /// iOS keeps at most 64 pending notifications, and each phase needs two.
 const int plannedPhaseCount = 16;
 
@@ -86,9 +89,11 @@ bool isWarningFor(NotificationResponse response, DateTime phaseEnd) =>
 /// iOS suspends the app in the background, so reminders are handed to the
 /// system ahead of time instead of being driven by the countdown.
 class IOSReminders {
-  IOSReminders(this._plugin);
+  IOSReminders(this._plugin, {String? Function(Phase phase)? imageFile})
+      : _imageFile = imageFile ?? phaseImageFile;
 
   final FlutterLocalNotificationsPlugin _plugin;
+  final String? Function(Phase phase) _imageFile;
   final Set<int> _scheduled = {};
   int _generation = 0;
   int _completed = 0; // Phases finished so far; keeps notification IDs unique
@@ -150,6 +155,7 @@ class IOSReminders {
           'Phase ending soon',
           'Current phase (${phase.phase}) will end soon. Delay?',
           warnAt.isBefore(phase.start) ? phase.start : warnAt,
+          phase.phase,
           category: useSeconds ? 'warning-sec' : 'warning-min',
           payload: _warningPayload(phase.end),
         ));
@@ -159,6 +165,7 @@ class IOSReminders {
         'Phase switched',
         "It's time to ${phase.next}!",
         phase.end,
+        phase.next,
       ));
     }
     await Future.wait(pending);
@@ -168,16 +175,20 @@ class IOSReminders {
     int id,
     String title,
     String body,
-    DateTime time, {
+    DateTime time,
+    String picture, {
     String? category,
     String? payload,
   }) async {
     if (!_scheduled.add(id)) return;
     final generation = _generation;
-    final details = NotificationDetails(
-      iOS: DarwinNotificationDetails(categoryIdentifier: category),
-    );
-    try {
+    Future<void> send(List<DarwinNotificationAttachment>? attachments) async {
+      final details = NotificationDetails(
+        iOS: DarwinNotificationDetails(
+          categoryIdentifier: category,
+          attachments: attachments,
+        ),
+      );
       // iOS drops a trigger that passes before it has processed the request,
       // so show a warning that is already due instead of scheduling it.
       if (category != null &&
@@ -193,6 +204,14 @@ class IOSReminders {
         details,
         payload: payload,
         androidScheduleMode: AndroidScheduleMode.exact, // Unused on iOS
+      );
+    }
+
+    try {
+      await sendWithImage(
+        _imageFile(Phase.values.byName(picture.toLowerCase())),
+        send,
+        isCurrent: () => generation == _generation && _scheduled.contains(id),
       );
     } catch (error) {
       // Usually missing permission. Leave it for the next sync to retry.

@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show Platform;
+import 'dart:io' show File, Platform;
 
 import 'package:Uptime/reminders.dart';
 import 'package:Uptime/timer/alert_schedule.dart';
@@ -50,6 +50,8 @@ class Shown {
       for (final a in details.windows!.actions) (a.content, a.arguments),
     ];
     expect([for (final a in details.linux!.actions) (a.label, a.key)], windows);
+    // Every alert has its phase's picture, and the file exists.
+    expect(File(details.linux!.icon!.content as String).existsSync(), isTrue);
     return windows;
   }
 }
