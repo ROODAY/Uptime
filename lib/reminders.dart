@@ -6,6 +6,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import 'android_timer.dart' show showAndroidTest;
 import 'apple_reminders.dart';
+import 'phase_image.dart';
 import 'timer/alert_schedule.dart';
 import 'timer/alert_tap.dart';
 import 'timer/timer_controller.dart';
@@ -274,14 +275,24 @@ class Reminders implements ReminderSink {
           ).encode(),
         ),
     ];
+    final image = phaseImageFile(alert.icon);
     return NotificationDetails(
       windows: WindowsNotificationDetails(
+        images: [
+          if (image != null)
+            WindowsImage(
+              Uri.file(image, windows: true),
+              altText: alert.icon.label,
+              placement: WindowsImagePlacement.appLogoOverride,
+            ),
+        ],
         actions: [
           for (final b in buttons)
             WindowsAction(content: b.label, arguments: b.id),
         ],
       ),
       linux: LinuxNotificationDetails(
+        icon: AssetsLinuxIcon(phaseImageAsset(alert.icon)),
         actions: [
           for (final b in buttons)
             LinuxNotificationAction(key: b.id, label: b.label),

@@ -120,4 +120,23 @@ void main() {
     await switching;
     expect(calls.map((c) => c.method), ['cancel', 'cancel']);
   });
+
+  test('sends the picture of the phase, and the reminder without it if refused',
+      () async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'show') return null;
+      calls.add(call);
+      if (call.arguments['platformSpecifics']['attachments'] != null) {
+        throw PlatformException(code: 'Error 101');
+      }
+      return null;
+    });
+    reminders = MacOSReminders(FlutterLocalNotificationsPlugin(),
+        imageFile: (phase) => '/${phase.name}.png');
+    await reminders.switchPhase('Stand');
+    expect(calls, hasLength(2));
+    expect(calls.first.arguments['platformSpecifics']['attachments'][0]['filePath'],
+        '/stand.png');
+    expect(calls.last.arguments['platformSpecifics']['attachments'], isNull);
+  });
 }

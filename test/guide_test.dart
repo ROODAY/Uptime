@@ -260,6 +260,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Rate Uptime'), findsNothing);
 
+      await tester.scrollUntilVisible(find.text('Local build'), 100);
       await tester.pumpWidget(const SizedBox());
       await open(tester, rate: true);
       await tester.tap(find.byTooltip('Settings'));

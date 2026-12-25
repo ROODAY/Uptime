@@ -22,6 +22,7 @@ const _permissionChannel = MethodChannel('flutter.baseflow.com/permissions/metho
 const _timerChannel = MethodChannel('com.rooday.uptime/timer');
 
 const _title = 'Reminders on time';
+const _setting = 'Alarms & reminders';
 const _text =
     'Android can hold reminders back to save battery. Allow alarms for Uptime so they come on time. You can change this later in Settings.';
 
@@ -349,15 +350,15 @@ void main() {
           scrollable: find.byType(Scrollable).first);
     }
 
-    testWidgets('shows Off, opens the setting, and refreshes on return',
+    testWidgets('shows Not allowed, opens the setting, and refreshes on return',
         (tester) async {
       SharedPreferences.setMockInitialValues({'exact_alarm_explained': true});
       await open(tester);
       await openSettings(tester);
-      expect(find.text('Reminders'), findsOneWidget);
-      expect(find.text(_title), findsOneWidget);
-      expect(find.text('Off: reminders may be late'), findsOneWidget);
-      await tester.tap(find.text(_title));
+      expect(find.text('Permissions'), findsOneWidget);
+      expect(find.text(_setting), findsOneWidget);
+      expect(find.text('Not allowed: reminders may be late'), findsOneWidget);
+      await tester.tap(find.text(_setting));
       await tester.pump();
       expect(opened, 1);
       granted = true;
@@ -365,20 +366,20 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
       await tester.pump();
-      expect(find.text('On'), findsOneWidget);
-      expect(find.text('Off: reminders may be late'), findsNothing);
+      expect(find.text('Allowed: reminders come on time'), findsOneWidget);
+      expect(find.text('Not allowed: reminders may be late'), findsNothing);
       await close(tester);
     });
 
-    testWidgets('shows On when granted', (tester) async {
+    testWidgets('shows Allowed when granted', (tester) async {
       granted = true;
       await open(tester);
       await openSettings(tester);
-      expect(find.text('On'), findsOneWidget);
+      expect(find.text('Allowed: reminders come on time'), findsOneWidget);
       await close(tester);
     });
 
-    testWidgets('tapping it while On opens the setting', (tester) async {
+    testWidgets('tapping it while allowed opens the setting', (tester) async {
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final calls = <String>[];
@@ -395,9 +396,9 @@ void main() {
       // The real one, down to the channels.
       await open(tester, alarm: ExactAlarm(supported: true));
       await openSettings(tester);
-      expect(find.text('On'), findsOneWidget);
+      expect(find.text('Allowed: reminders come on time'), findsOneWidget);
       calls.clear();
-      await tester.tap(find.text(_title));
+      await tester.tap(find.text(_setting));
       await tester.pump();
       expect(calls, ['openExactAlarmSetting']);
       await close(tester);
@@ -408,16 +409,16 @@ void main() {
       granted = true;
       await open(tester, alarm: make(hasSetting: false));
       await openSettings(tester);
-      expect(find.text('Reminders'), findsNothing);
-      expect(find.text(_title), findsNothing);
+      expect(find.text('Permissions'), findsNothing);
+      expect(find.text(_setting), findsNothing);
       await close(tester);
     });
 
     testWidgets('is absent off Android', (tester) async {
       await open(tester, alarm: make(supported: false));
       await openSettings(tester);
-      expect(find.text('Reminders'), findsNothing);
-      expect(find.text(_title), findsNothing);
+      expect(find.text('Permissions'), findsNothing);
+      expect(find.text(_setting), findsNothing);
       await close(tester);
     });
   });

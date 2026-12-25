@@ -219,8 +219,8 @@ List<({String question, String answer})> _answers(TargetPlatform platform) => [
         TargetPlatform.android => (
             question: 'Why are my reminders late?',
             answer: 'Android can hold reminders back to save battery. In '
-                'Settings, check that "Reminders on time" is on. Some phones '
-                'also have a battery setting that limits apps.',
+                'Settings, check that "Alarms & reminders" is allowed. Some '
+                'phones also have a battery setting that limits apps.',
           ),
         TargetPlatform.windows || TargetPlatform.linux => (
             question: "Why don't I get reminders?",

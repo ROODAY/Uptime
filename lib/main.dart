@@ -908,6 +908,10 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   }
 }
 
+/// Set by release.yml. Empty in every other build.
+const String _version = String.fromEnvironment('VERSION');
+const String _buildNumber = String.fromEnvironment('BUILD');
+
 const String _privacyPolicyUrl = 'https://rooday.com/Uptime/privacy.html';
 
 class SettingsScreen extends StatelessWidget {
@@ -1058,6 +1062,12 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
           ),
+          const ListTile(
+            leading: Icon(Icons.info_outline),
+            title: Text('Version'),
+            subtitle: Text(
+                _version == '' ? 'Local build' : '$_version ($_buildNumber)'),
+          ),
         ],
       ),
     );
@@ -1132,7 +1142,7 @@ class _ExactAlarmSectionState extends State<_ExactAlarmSection>
           child: const Padding(
             padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
             child: Text(
-              'Reminders',
+              'Permissions',
               style: TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w500,
@@ -1141,10 +1151,12 @@ class _ExactAlarmSectionState extends State<_ExactAlarmSection>
           ),
         ),
         ListTile(
-          title: const Text('Reminders on time'),
+          title: const Text('Alarms & reminders'),
           subtitle: granted == null
               ? null
-              : Text(granted ? 'On' : 'Off: reminders may be late'),
+              : Text(granted
+                  ? 'Allowed: reminders come on time'
+                  : 'Not allowed: reminders may be late'),
           onTap: _open,
         ),
       ],

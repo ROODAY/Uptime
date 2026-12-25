@@ -194,4 +194,36 @@ void main() {
       }
     }
   });
+
+  test('sends the picture of the next phase, or of the current one in a warning',
+      () async {
+    reminders = IOSReminders(FlutterLocalNotificationsPlugin(),
+        imageFile: (phase) => '/${phase.name}.png');
+    await sync(plan(count: 1));
+    expect([
+      for (final c in scheduled())
+        c.arguments['platformSpecifics']['attachments'][0]['filePath']
+    ], ['/sit.png', '/stand.png']);
+  });
+
+  test('a refused picture leaves the reminder', () async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      final details = (call.arguments as Map?)?['platformSpecifics'] as Map?;
+      if (details?['attachments'] != null) {
+        throw PlatformException(code: 'Error 101');
+      }
+      return null;
+    });
+    reminders = IOSReminders(FlutterLocalNotificationsPlugin(),
+        imageFile: (_) => '/x.png');
+    await sync(plan(count: 1), warn: false);
+    expect([
+      for (final c in scheduled())
+        c.arguments['platformSpecifics']['attachments'] != null
+    ], [true, false]);
+    calls.clear();
+    await sync(plan(count: 1), warn: false);
+    expect(scheduled(), isEmpty);
+  });
 }
