@@ -5,17 +5,20 @@ import 'instance_lock.dart';
 
 const String _guideSeenKey = 'guide_seen';
 
-/// True until the guide has been seen, unless anything is saved: then Uptime
-/// was used before the guide existed. Any failure is logged and counts as no.
-Future<bool> shouldShowGuide({required bool hasSession}) async {
+/// True until the guide has been seen, unless [usedBefore] or anything is
+/// saved: then Uptime was used before the guide existed. Except on Android,
+/// nothing is left of a stopped timer if no setting was ever changed, so those
+/// people do get the guide. Any failure is logged and counts as no.
+Future<bool> shouldShowGuide({required bool usedBefore}) async {
   if (!InstanceLock.isPrimary) return false;
   try {
     final prefs = await SharedPreferences.getInstance();
-    if (prefs.getKeys().isNotEmpty) return false;
-    if (!hasSession) return true;
-    // Or it would come up once the timer is stopped.
-    await markGuideSeen();
-    return false;
+    final seen = prefs.getBool(_guideSeenKey);
+    if (seen != null) return !seen;
+    final show = !usedBefore && prefs.getKeys().isEmpty;
+    // Saved either way: the next launch can't tell a new user any more.
+    await prefs.setBool(_guideSeenKey, !show);
+    return show;
   } catch (e) {
     _log('check whether the guide was seen', e);
     return false;

@@ -219,6 +219,15 @@ void main() {
       });
     });
 
+    test('startedEmpty only on the first launch', () async {
+      final first = make();
+      await first.load();
+      expect(first.startedEmpty, isTrue);
+      final second = make();
+      await second.load();
+      expect(second.startedEmpty, isFalse);
+    });
+
     test('load reads the stored session and commits nothing', () async {
       final s = TimerSession.start(const TimerSettings(), t0);
       stored = {
