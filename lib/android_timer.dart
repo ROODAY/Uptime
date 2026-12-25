@@ -34,6 +34,9 @@ class AndroidTimerStore extends PrefsTimerStore implements SharedTimerStore {
   final DateTime Function() _clock;
   final Future<void> Function() _cancelOld;
 
+  /// The session as last loaded or committed here.
+  TimerSession? _last;
+
   /// Takes over the timer alpha.8 saved if nothing has been saved here yet.
   @override
   Future<StoredSession> load() async => await _read() ?? await _takeOver();
@@ -42,10 +45,8 @@ class AndroidTimerStore extends PrefsTimerStore implements SharedTimerStore {
   Future<StoredSession?> _read() async {
     final stored = (await _channel.invokeMapMethod<String, Object?>('load'))!;
     if (stored['exists'] != true) return null;
-    return (
-      session: decodeSession(stored['session']),
-      revision: stored['revision']! as int,
-    );
+    _last = decodeSession(stored['session']);
+    return (session: _last, revision: stored['revision']! as int);
   }
 
   Future<StoredSession> _takeOver() async {
@@ -95,15 +96,25 @@ class AndroidTimerStore extends PrefsTimerStore implements SharedTimerStore {
     required DateTime plannedAt,
     bool clearShown = true,
     Alert? show,
-  }) =>
-      _channel.invokeMethod<int>('commit', {
-        'base': base,
-        'session': session == null ? null : encodeSession(session),
-        'schedule': jsonEncode(schedule.toJson()),
-        'plannedMs': plannedAt.millisecondsSinceEpoch,
-        'clearShown': clearShown,
-        'show': show == null ? null : jsonEncode(show.toJson()),
-      });
+  }) async {
+    final revision = await _channel.invokeMethod<int>('commit', {
+      'base': base,
+      'session': session == null ? null : encodeSession(session),
+      'schedule': jsonEncode(schedule.toJson()),
+      'plannedMs': plannedAt.millisecondsSinceEpoch,
+      'clearShown': clearShown,
+      'show': show == null ? null : jsonEncode(show.toJson()),
+    });
+    if (revision == null) return null;
+    final before = _last?.at(plannedAt).phase;
+    _last = session;
+    if (before != null && session != null && session.phase != before) {
+      // Not awaited: counting must not hold up the timer.
+      _channel.invokeMethod<void>('addSwitch').catchError(
+          (Object e) => _log('count a switch', e));
+    }
+    return revision;
+  }
 
   @override
   set onChanged(void Function()? callback) {
@@ -139,6 +150,16 @@ Future<bool> hasExactAlarmSetting() async =>
 /// Opens Android's exact alarm page for Uptime, whether or not it is allowed.
 Future<void> openExactAlarmSetting() =>
     _channel.invokeMethod<void>('openExactAlarmSetting');
+
+/// What SwitchCount.kt has counted.
+Future<Map<String, Object?>> loadSwitches() async =>
+    await _channel.invokeMapMethod<String, Object?>('switches') ?? const {};
+
+/// Asks Play to show its rating card. Play may show nothing.
+Future<void> askPlayForRating() => _channel.invokeMethod<void>('askForRating');
+
+/// Opens Uptime's page in the Play Store.
+Future<void> openPlayListing() => _channel.invokeMethod<void>('openListing');
 
 /// Shows a test alert now. False if it could not be shown.
 Future<bool> showAndroidTest(String title, String body) async =>

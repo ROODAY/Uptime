@@ -2,7 +2,7 @@
 
 Also published at <https://rooday.com/Uptime/privacy.html>. Keep the two in sync.
 
-_Last updated: December 16, 2026_
+_Last updated: December 25, 2026_
 
 Uptime is a sit/stand timer developed by Rudhra Raveendran ("ROODAY"). This policy applies to the Uptime app on all platforms (Android, Windows, iOS, macOS, and Linux), including the version distributed on Google Play.
 
@@ -17,6 +17,12 @@ Uptime saves a small amount of information locally on your device so the app wor
 - never leaves your device,
 - is not sent to us or to anyone else,
 - is deleted when you uninstall the app or clear its data.
+
+On Android, this includes how many times you have switched and since when. The Google Play version uses it only to choose when to ask for a rating.
+
+## Ratings (Google Play version)
+
+The version from Google Play may ask Google Play to show its rating card. The card belongs to Google Play, not to Uptime: Uptime sends it nothing about you and isn't told whether you rated. What you submit goes to Google under [Google's privacy policy](https://policies.google.com/privacy). Versions from elsewhere, such as GitHub, never ask.
 
 ## Permissions
 

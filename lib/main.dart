@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'dart:async';
 import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,7 +10,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'android_timer.dart';
 import 'desktop_tray.dart';
 import 'exact_alarm.dart';
+import 'guide.dart';
 import 'instance_lock.dart';
+import 'rating.dart';
 import 'reminders.dart';
 import 'timer/timer_controller.dart';
 import 'timer/timer_session.dart';
@@ -65,9 +68,24 @@ Future<void> main() async {
     print('[ERROR] Failed to load the timer: $e');
   }
   if (Platform.isAndroid) repairAndroidReminders();
-  runApp(MainApp(controller: controller, reminders: reminders));
-  // After load, so a tap that launched the app finds its session. Not
-  // awaited: it must never delay or prevent the app opening.
+  final showGuide =
+      await shouldShowGuide(hasSession: controller.session != null);
+  runApp(MainApp(
+    controller: controller,
+    reminders: reminders,
+    showGuide: showGuide,
+    onGuideDone: () {
+      markGuideSeen();
+      _initReminders(controller, reminders);
+    },
+  ));
+  // macOS and iOS ask for notifications here, so the guide comes first.
+  if (!showGuide) _initReminders(controller, reminders);
+}
+
+/// After load, so a tap that launched the app finds its session. Not awaited:
+/// it must never delay or prevent the app opening.
+void _initReminders(TimerController controller, Reminders reminders) {
   try {
     reminders
         .init(
@@ -87,10 +105,21 @@ Future<void> main() async {
 }
 
 class MainApp extends StatefulWidget {
-  const MainApp({super.key, required this.controller, required this.reminders});
+  const MainApp({
+    super.key,
+    required this.controller,
+    required this.reminders,
+    this.showGuide = false,
+    this.onGuideDone,
+  });
 
   final TimerController controller;
   final Reminders reminders;
+
+  /// Whether the guide comes before the timer screen, which is what asks for
+  /// notifications.
+  final bool showGuide;
+  final VoidCallback? onGuideDone;
 
   @override
   State<MainApp> createState() => _MainAppState();
@@ -98,6 +127,7 @@ class MainApp extends StatefulWidget {
 
 class _MainAppState extends State<MainApp> {
   ThemeMode _themeMode = ThemeMode.system;
+  late bool _showGuide = widget.showGuide;
 
   @override
   void initState() {
@@ -137,12 +167,17 @@ class _MainAppState extends State<MainApp> {
       theme: ThemeData(brightness: Brightness.light),
       darkTheme: ThemeData(brightness: Brightness.dark),
       themeMode: _themeMode,
-      home: UptimeScreen(
-        controller: widget.controller,
-        reminders: widget.reminders,
-        themeMode: _themeMode,
-        onThemeModeChanged: _setThemeMode,
-      ),
+      home: _showGuide
+          ? GuideScreen(onDone: () {
+              setState(() => _showGuide = false);
+              widget.onGuideDone?.call();
+            })
+          : UptimeScreen(
+              controller: widget.controller,
+              reminders: widget.reminders,
+              themeMode: _themeMode,
+              onThemeModeChanged: _setThemeMode,
+            ),
     );
   }
 }
@@ -155,6 +190,7 @@ class UptimeScreen extends StatefulWidget {
     required this.themeMode,
     required this.onThemeModeChanged,
     this.exactAlarm,
+    this.rating,
   });
 
   final TimerController controller;
@@ -162,6 +198,9 @@ class UptimeScreen extends StatefulWidget {
 
   /// Null uses the real one.
   final ExactAlarm? exactAlarm;
+
+  /// Null uses the real one.
+  final Rating? rating;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
 
@@ -175,6 +214,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   bool _wakelockOn = false;
   Future<void>? _permissionDialog;
   late final ExactAlarm _exactAlarm = widget.exactAlarm ?? ExactAlarm();
+  late final Rating _rating = widget.rating ?? Rating();
 
   TimerController get controller => widget.controller;
 
@@ -202,8 +242,18 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     if (state == AppLifecycleState.resumed) {
       controller.appReturned();
       if (Platform.isAndroid) repairAndroidReminders();
+      _maybeAskForRating();
     }
   }
+
+  /// When the app is opened, but not on top of something else or while the
+  /// timer waits for an answer.
+  Future<void> _maybeAskForRating() => _rating.maybeAsk(
+        isGoodMoment: () =>
+            mounted &&
+            !controller.isOver &&
+            (ModalRoute.of(context)?.isCurrent ?? false),
+      );
 
   @override
   void didChangeDependencies() {
@@ -216,7 +266,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
         final running = controller.session != null;
         _requestNotificationPermission().then((_) {
           if (running) return _explainExactAlarm();
-        });
+        }).then((_) => _maybeAskForRating());
       }
     }
   }
@@ -361,6 +411,33 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     }
   }
 
+  /// Android's back button on this screen.
+  Future<void> _confirmLeave() async {
+    final session = controller.session;
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Leave Uptime?'),
+        content: session == null
+            ? null
+            : Text(session.isPaused
+                ? 'Your timer stays paused.'
+                : 'Your timer and reminders will keep going.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Stay'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Leave'),
+          ),
+        ],
+      ),
+    );
+    if (leave == true) await SystemNavigator.pop();
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -379,12 +456,13 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    final screen = Scaffold(
       appBar: AppBar(
         title: const Text('Uptime'),
         actions: [
           IconButton(
             icon: const Icon(Icons.settings),
+            tooltip: 'Settings',
             onPressed: () {
               Navigator.of(context).push(
                 MaterialPageRoute<void>(
@@ -392,6 +470,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
                     themeMode: widget.themeMode,
                     onThemeModeChanged: widget.onThemeModeChanged,
                     exactAlarm: _exactAlarm,
+                    rating: _rating,
                   ),
                 ),
               );
@@ -411,6 +490,14 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
           },
         ),
       ),
+    );
+    if (Theme.of(context).platform != TargetPlatform.android) return screen;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmLeave();
+      },
+      child: screen,
     );
   }
 
@@ -685,6 +772,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
         ),
         SwitchListTile(
           title: const Text('Enable Walk Phase'),
+          subtitle: const Text('Adds a short walk every few cycles'),
           value: s.walkEnabled,
           onChanged: (v) => update(s.copyWith(walkEnabled: v)),
         ),
@@ -731,6 +819,7 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
         ),
         SwitchListTile(
           title: const Text('Enable Warning Notification'),
+          subtitle: const Text('Tells you shortly before a phase ends'),
           value: s.warningEnabled,
           onChanged: (v) => update(s.copyWith(warningEnabled: v)),
         ),
@@ -825,11 +914,13 @@ class SettingsScreen extends StatelessWidget {
     required this.themeMode,
     required this.onThemeModeChanged,
     required this.exactAlarm,
+    required this.rating,
   });
 
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
   final ExactAlarm exactAlarm;
+  final Rating rating;
 
   @override
   Widget build(BuildContext context) {
@@ -920,6 +1011,20 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
           ),
+          ListTile(
+            leading: const Icon(Icons.help_outline),
+            title: const Text('How Uptime works'),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (context) => const HelpScreen()),
+            ),
+          ),
+          if (rating.supported)
+            ListTile(
+              leading: const Icon(Icons.star_outline),
+              title: const Text('Rate Uptime'),
+              subtitle: const Text('On Google Play'),
+              onTap: rating.openListing,
+            ),
           ListTile(
             leading: const Icon(Icons.privacy_tip_outlined),
             title: const Text('Privacy policy'),
