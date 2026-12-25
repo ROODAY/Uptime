@@ -27,9 +27,9 @@ ANSWER FROM THE NOTIFICATION
 SET IT UP YOUR WAY
 • Sit and stand for 5 minutes to 2 hours each
 • Add a walk break every few cycles
-• Get a warning before each switch, so you can finish your thought
+• Get a warning before it's time to switch, so you can finish your thought
 • Let the timer wait until you've really switched, or have it move on by itself
-• Choose how often it reminds you, from every minute to every 30 minutes
+• Choose how often it reminds you
 
 STAY IN CONTROL
 • Add time, switch early, pause or stop whenever you like
@@ -40,7 +40,7 @@ STAY IN CONTROL
 PRIVATE BY DESIGN
 • No account, no ads and no tracking
 • No internet permission: your settings stay on your phone
-• Open source
+• Open source: github.com/ROODAY/Uptime
 
 It's easy to raise a standing desk once and then forget about it. A stand up reminder at regular times helps you break up long stretches of sitting, whether you work from home or in an office. No adjustable desk? Use Uptime as a sitting reminder to get up, stretch or walk.
 
@@ -60,5 +60,5 @@ In `captioned/`, 1080 × 1920, in this order. (`screenshots/` has plain ones for
 | `1-setup.png` | Set your sit and stand times | Uptime's setup screen with sliders for sitting and standing time and switches for reminders |
 | `2-over.png` | It waits until you've switched | The timer counting the time over after a sit phase, with Switch and Skip buttons |
 | `3-notification.png` | Answer from the notification | A notification over the running timer saying it's time to stand, with Switch, Skip and Pause buttons |
-| `4-walk.png` | Add a walk every few cycles | The setup screen with the walk phase turned on, its length and how often it comes |
+| `4-walk.png` | Add a walk every few cycles | The setup screen with the walk phase turned on, showing how long each walk is and how often it comes |
 | `5-dark.png` | Easy on the eyes at night | The running timer in the dark theme |
