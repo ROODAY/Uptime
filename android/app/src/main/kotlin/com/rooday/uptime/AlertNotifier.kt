@@ -21,6 +21,7 @@ object AlertNotifier {
     private const val WARNING = "phase_warning"
     private const val SWITCH = "phase_switch"
     const val EXTRA_ACTION = "action"
+    const val EXTRA_FROM_WIDGET = "fromWidget"
     const val EXTRA_CONTROL = "control"
     const val EXTRA_PHASE_END = "phaseEndMs"
 
@@ -192,6 +193,7 @@ object AlertNotifier {
         action: String,
         control: String,
         phaseEndMs: Long,
+        fromWidget: Boolean = false,
     ): PendingIntent {
         val intent = Intent(context, ButtonReceiver::class.java)
             .setData(
@@ -201,6 +203,7 @@ object AlertNotifier {
             .putExtra(EXTRA_ACTION, action)
             .putExtra(EXTRA_CONTROL, control)
             .putExtra(EXTRA_PHASE_END, phaseEndMs)
+            .putExtra(EXTRA_FROM_WIDGET, fromWidget)
         return PendingIntent.getBroadcast(
             context, requestCode, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,

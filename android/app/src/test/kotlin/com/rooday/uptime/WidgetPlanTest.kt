@@ -54,6 +54,16 @@ class WidgetPlanTest {
         assertEquals("sit" to at(30), confirming.shown(-at(60)))
     }
 
+    @Test fun `a small correction back keeps what was handled`() {
+        assertEquals("over", confirming.at(at(30) - 5_000, handledMs = at(30) + 20)!!.state)
+        assertEquals("stand" to at(50), at30(automatic, -5_000))
+        // Set back by hand: its alarm comes again.
+        assertEquals("running", confirming.at(at(20), handledMs = at(30))!!.state)
+    }
+
+    private fun at30(plan: WidgetPlan, byMs: Long) =
+        plan.at(at(30) + byMs, handledMs = at(30))!!.let { it.icon to it.endsAtMs }
+
     @Test fun `paused stays`() {
         val paused = WidgetPlan(listOf(frame(3, "sit", null, "paused")), emptyList(), 0)
         assertEquals("sit" to null, paused.shown(at(9_000)))

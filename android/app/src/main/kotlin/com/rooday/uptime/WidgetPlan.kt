@@ -27,8 +27,13 @@ data class WidgetPlan(
     val repeating: List<WidgetFrame>,
     val periodMs: Long,
 ) {
-    /** The latest frame that has started, or the first one if the clock moved back. */
-    fun at(nowMs: Long): WidgetFrame? {
+    /**
+     * The latest frame that has started, or the first one if the clock moved back. After a small
+     * correction of the clock no alarm comes again for what was handled ([AlertSchedule.nextAfter]),
+     * so its frame stays.
+     */
+    fun at(clockMs: Long, handledMs: Long = clockMs): WidgetFrame? {
+        val nowMs = maxOf(clockMs, handledBy(clockMs, handledMs) ?: clockMs)
         val started = once.filter { it.atMs <= nowMs }.toMutableList()
         if (periodMs > 0) {
             for (f in repeating) {

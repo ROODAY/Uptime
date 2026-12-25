@@ -19,11 +19,8 @@ import android.widget.RemoteViews
 class TimerWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         refresh(context)
-        val state = TimerStorage.read(context)
-        if (state?.session == null || state.widget != null) return
-        // Saved by a version without a widget.
         val pending = goAsync()
-        BackgroundTimer.planWidget(context) { pending.finish() }
+        planIfMissing(context) { pending.finish() }
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -44,6 +41,9 @@ class TimerWidget : AppWidgetProvider() {
 
     companion object {
         private const val TAG = "TimerWidget"
+
+        /** The app rounds the time left up to whole seconds, Android's clock rounds down. */
+        private const val ROUND_UP = 999L
         private const val LARGE_TEXT = 1.3f
 
         /**
@@ -58,13 +58,23 @@ class TimerWidget : AppWidgetProvider() {
                 val ids = manager?.getAppWidgetIds(component(context)) ?: return
                 if (ids.isEmpty()) return
                 val state = TimerStorage.read(context)
-                val frame = state?.widget?.at(System.currentTimeMillis())
+                val frame = state?.widget?.at(System.currentTimeMillis(), state.handledMs)
                 for (id in ids) {
                     val options = manager.getAppWidgetOptions(id)
                     manager.updateAppWidget(id, views(context, state, frame, options))
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Could not draw the widget", e)
+            }
+        }
+
+        /** For a timer saved by a version without a widget. */
+        fun planIfMissing(context: Context, onFinished: () -> Unit) {
+            val state = TimerStorage.read(context)
+            if (state?.session == null || state.widget != null) {
+                onFinished()
+            } else {
+                BackgroundTimer.planWidget(context, onFinished)
             }
         }
 
@@ -88,19 +98,23 @@ class TimerWidget : AppWidgetProvider() {
             frame: WidgetFrame?,
             options: Bundle,
         ): RemoteViews {
-            // The smallest width and height in dp for each.
-            val sizes = buildMap {
-                put(Size.SMALL, 100 to 40)
-                put(Size.ONE_BUTTON, 220 to 40)
-                if (context.resources.configuration.fontScale < LARGE_TEXT) {
-                    put(Size.WIDE, 320 to 40)
-                } else {
-                    put(Size.TWO_ROWS, 250 to 84)
+            val largeText = context.resources.configuration.fontScale >= LARGE_TEXT
+            // The smallest width and height in dp for each. Android takes the closest that fits.
+            val sizes = buildList {
+                add(Size.SMALL to (100 to 40))
+                add(Size.ONE_BUTTON to (220 to 40))
+                // One button fits beside the time, unless the text is large.
+                if (largeText || (frame != null && frame.buttons.size > 1)) {
+                    add(Size.TWO_ROWS to (250 to 84))
+                }
+                if (!largeText) {
+                    add(Size.WIDE to (320 to 40))
+                    add(Size.WIDE to (320 to 84))
                 }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 return RemoteViews(
-                    sizes.entries.associate { (size, least) ->
+                    sizes.associate { (size, least) ->
                         SizeF(least.first.toFloat(), least.second.toFloat()) to
                             views(context, state, frame, size)
                     }
@@ -109,10 +123,10 @@ class TimerWidget : AppWidgetProvider() {
             // As held upright.
             val width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
             val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
-            val size = sizes.entries.lastOrNull { (_, least) ->
+            val size = sizes.lastOrNull { (_, least) ->
                 width >= least.first && height >= least.second
             }
-            return views(context, state, frame, size?.key ?: Size.SMALL)
+            return views(context, state, frame, size?.first ?: Size.SMALL)
         }
 
         private fun views(
@@ -139,6 +153,7 @@ class TimerWidget : AppWidgetProvider() {
                 showButtons(views, frame.buttons.take(size.buttons)) { i, button ->
                     AlertNotifier.tapIntent(
                         context, WIDGET_REQUEST + i, button.id, frame.control, frame.endsAtMs ?: 0L,
+                        fromWidget = true,
                     )
                 }
             }
@@ -158,7 +173,7 @@ class TimerWidget : AppWidgetProvider() {
                 if (state == null || !notificationsAllowed(context)) {
                     AlertNotifier.contentIntent(context)
                 } else {
-                    AlertNotifier.tapIntent(context, WIDGET_REQUEST + i, button.id, "none", 0L)
+                    AlertNotifier.tapIntent(context, WIDGET_REQUEST + i, button.id, "none", 0L, true)
                 }
             }
         }
@@ -167,7 +182,9 @@ class TimerWidget : AppWidgetProvider() {
             val ends = frame.endsAtMs
             if (ends == null) {
                 val left = frame.leftMs ?: 0L
-                val time = DateUtils.formatElapsedTime(Math.abs(left) / 1000)
+                val time = DateUtils.formatElapsedTime(
+                    if (left > 0) (left + ROUND_UP) / 1000 else -left / 1000
+                )
                 showText(views, if (left < 0) context.getString(R.string.widget_over, time) else time)
                 return
             }
@@ -176,7 +193,8 @@ class TimerWidget : AppWidgetProvider() {
             views.setChronometerCountDown(R.id.time, frame.state == "running")
             views.setChronometer(
                 R.id.time,
-                SystemClock.elapsedRealtime() + ends - System.currentTimeMillis(),
+                SystemClock.elapsedRealtime() + ends - System.currentTimeMillis() +
+                    if (frame.state == "running") ROUND_UP else 0L,
                 if (frame.state == "over") context.getString(R.string.widget_over) else null,
                 true,
             )

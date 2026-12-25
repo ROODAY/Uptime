@@ -121,7 +121,9 @@ WidgetPlan planWidget(TimerSession session, DateTime now) {
   if (s.settings.confirmSwitches) {
     final next = s.upcomingPhase;
     return WidgetPlan(once: [
-      if (!s.isOver(now)) running(s, now),
+      // Also when over, in case the clock is set back.
+      running(s,
+          s.isOver(now) ? end.subtract(const Duration(milliseconds: 1)) : now),
       WidgetFrame(
         at: end,
         state: WidgetState.over,

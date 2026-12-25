@@ -54,17 +54,18 @@ void main() {
     expect(ids(over), ['switch', 'skip', 'pause']);
   });
 
-  test('confirming: only over once the phase has ended', () {
+  test('confirming: over once the phase has ended', () {
     final p = planWidget(TimerSession.start(confirm, t0), m(45));
-    expect(p.once.single.state, WidgetState.over);
-    expect(p.once.single.endsAt, m(30));
+    expect(shown(p, m(45)), (Phase.stand, m(30)));
+    // The clock is set back.
+    expect(shown(p, m(20)), (Phase.sit, m(30)));
   });
 
   test('over asks for the phase Skip asked for', () {
     final s = TimerSession.start(
         const TimerSettings(walkEnabled: true, walkFrequency: 1), t0);
     final p = planWidget(s.skipUpcoming(m(31)), m(31));
-    expect((p.once.single.icon, p.once.single.title),
+    expect((p.once.last.icon, p.once.last.title),
         (Phase.walk, 'Time to walk'));
   });
 

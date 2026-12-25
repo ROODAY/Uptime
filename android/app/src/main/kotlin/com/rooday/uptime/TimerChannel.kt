@@ -57,6 +57,7 @@ class TimerChannel(
                 }
                 "repair" -> {
                     AlertChain.repair(context, showMissed = false)
+                    TimerWidget.planIfMissing(context) {}
                     null
                 }
                 "showTest" -> AlertNotifier.showTest(

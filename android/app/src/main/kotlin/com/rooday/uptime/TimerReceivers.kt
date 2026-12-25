@@ -5,6 +5,7 @@ import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.os.Build
 import android.util.Log
 
@@ -65,6 +66,8 @@ class ChainReceiver : BroadcastReceiver() {
 /** Gets taps on the buttons of an alert or the widget. Dart decides what they do. */
 class ButtonReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val fromWidget = intent.getBooleanExtra(AlertNotifier.EXTRA_FROM_WIDGET, false)
+        if (fromWidget && DoubleTap.isSecond(SystemClock.elapsedRealtime())) return
         val atMs = System.currentTimeMillis()
         val control = intent.getStringExtra(AlertNotifier.EXTRA_CONTROL)
         val phaseEndMs = intent.getLongExtra(AlertNotifier.EXTRA_PHASE_END, 0L)
@@ -75,6 +78,7 @@ class ButtonReceiver : BroadcastReceiver() {
         ) {
             // A tap that changed nothing was drawn for an older state.
             TimerWidget.refresh(context)
+            if (fromWidget) DoubleTap.redrawn(SystemClock.elapsedRealtime())
             pending.finish()
         }
     }
