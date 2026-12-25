@@ -4,6 +4,7 @@ import 'package:Uptime/android_timer.dart';
 import 'package:Uptime/timer/alert_schedule.dart';
 import 'package:Uptime/timer/alert_tap.dart';
 import 'package:Uptime/timer/timer_session.dart';
+import 'package:Uptime/timer/widget_plan.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -97,6 +98,63 @@ void main() {
       store.failLoad = true;
       await handleTap(store, tapOn(s, AlertAction.pause, m(31)));
       expect(store.commits, isEmpty);
+    });
+
+    group('from the widget', () {
+      AlertTap tap(AlertAction a, DateTime at, [String control = 'none']) =>
+          AlertTap(action: a, control: control, phaseEndMs: 0, at: at);
+
+      test('start uses the saved settings, once', () async {
+        await store.saveSettings(const TimerSettings(sitMinutes: 45));
+        await handleTap(store, tap(AlertAction.start, m(1)));
+        await handleTap(store, tap(AlertAction.start, m(2)));
+        final c = store.commits.single;
+        expect(c.session!.phaseEndsAt, m(46));
+        expect(c.schedule.toJson(), planAlerts(c.session!, m(1)).toJson());
+      });
+
+      test('two starts at once make one timer', () async {
+        await Future.wait([
+          handleTap(store, tap(AlertAction.start, m(1))),
+          handleTap(store, tap(AlertAction.start, m(1))),
+        ]);
+        expect(store.commits, hasLength(1));
+      });
+
+      test('stop leaves no session and no alerts', () async {
+        await running(const TimerSettings());
+        await handleTap(
+            store, tapOn(backend.session!, AlertAction.pause, m(5)));
+        store.commits.clear();
+        await handleTap(
+            store, tap(AlertAction.stop, m(6), backend.session!.control));
+        final c = store.commits.single;
+        expect((c.session, c.show), (null, null));
+        expect(c.schedule.toJson(), AlertSchedule.empty.toJson());
+      });
+
+      test('the alert and the widget answering one phase count once', () async {
+        final s = await running(const TimerSettings());
+        await Future.wait([
+          handleTap(store, tapOn(s, AlertAction.switchPhase, m(31))),
+          handleTap(store, tapOn(s, AlertAction.switchPhase, m(31))),
+        ]);
+        expect(store.commits, hasLength(1));
+        expect(backend.session!.phase, Phase.stand);
+      });
+
+      test('a start that loses to the app keeps the app\'s timer', () async {
+        final other = backend.open();
+        final s = TimerSession.start(const TimerSettings(sitMinutes: 60), t0);
+        store.beforeCommit = () async {
+          store.beforeCommit = null;
+          await other.commit(
+              base: 0, session: s, schedule: planAlerts(s, t0), plannedAt: t0);
+        };
+        await handleTap(store, tap(AlertAction.start, m(1)));
+        expect(store.commits, isEmpty);
+        expect(backend.session!.control, s.control);
+      });
     });
 
     test('does nothing without a session', () async {
@@ -197,6 +255,7 @@ void main() {
         'plannedMs': m(31).millisecondsSinceEpoch,
         'clearShown': true,
         'show': jsonEncode(show.toJson()),
+        'widget': jsonEncode(planWidget(s, m(31)).toJson()),
       });
     });
 
@@ -216,6 +275,7 @@ void main() {
         'plannedMs': t0.millisecondsSinceEpoch,
         'clearShown': false,
         'show': null,
+        'widget': null,
       });
     });
 
@@ -338,6 +398,24 @@ void main() {
       final saved = TimerSession.fromJson(
           jsonDecode(stored['session'] as String) as Map<String, Object?>);
       expect((saved.phase, saved.phaseEndsAt), (Phase.stand, m(62)));
+    });
+
+    test('in the background: plans the widget without a commit', () async {
+      final s = TimerSession.start(const TimerSettings(), t0);
+      stored = {
+        'exists': true,
+        'revision': 4,
+        'session': jsonEncode(s.toJson()),
+      };
+      await timerBackgroundMain();
+      calls.clear();
+      await fromAndroid('planWidget');
+      expect([for (final c in calls) c.method],
+          ['load', 'saveWidgetPlan', 'backgroundDone']);
+      final args = calls[1].arguments as Map;
+      expect(args['base'], 4);
+      final plan = jsonDecode(args['widget'] as String) as Map;
+      expect((plan['once'] as List).last, containsPair('state', 'over'));
     });
 
     group('counts a switch', () {

@@ -47,6 +47,7 @@ Uptime fixes that. Set how long you want to sit and stand (and, if you like, tak
 - 🔔 **Reliable reminders.** Notifications when a phase is about to end and when it's over. On Android they are scheduled with exact alarms so they fire on time.
 - ✋ **Confirm and nudges.** By default the timer waits in the phase, counting over, until you say you've switched, and reminds you every few minutes (5 by default) until you do. Turn off *Confirm each switch* in the setup screen to switch automatically instead. Not on macOS or iOS, which always switch automatically.
 - 😴 **Answer from the notification.** Switch, Skip or Pause when a phase is over, or Delay the phase by 5 or 10 minutes from the warning. On Android this works without opening the app.
+- 🏠 **Home screen widget (Android).** See the time left and Start, Switch, Skip, Pause or Resume from the home screen, without opening the app.
 - 📥 **System tray (Windows, Linux).** Turn on *Close to system tray* in Settings and Uptime keeps running, and reminding you, after you close the window.
 - ⏭️ **Full control mid-session.** Add time, switch now, pause, or stop at any point.
 - 💡 **Keep screen on.** Optional, for a desk-side timer display.
@@ -67,6 +68,7 @@ Uptime fixes that. Set how long you want to sit and stand (and, if you like, tak
 | Timer resumes after closing the app | Yes | Yes | Yes | No | Limited |
 | Restored after a restart | Yes | Reopen the app | Reopen the app | No | Untested |
 | System tray | n/a | Yes | Yes | No | n/a |
+| Home screen widget | Yes | n/a | n/a | n/a | No |
 
 - **Windows and Linux** deliver reminders from the running app. Closing the window quits it, unless *Close to system tray* is on (it is off by default). Closed, nothing arrives, but reopening shows the timer at the right point.
 - **Android** answers the alert's buttons in the background, without opening the app.
@@ -149,9 +151,10 @@ lib/timer/              # Timer rules, saved settings and session, alert plannin
 lib/reminders.dart      # Delivers reminders on Windows and Linux
 lib/android_timer.dart  # Android saved timer, alert buttons and background start
 lib/exact_alarm.dart    # Android's exact alarm permission: explained once, then in Settings
+lib/home_widget.dart    # Adding the Android home screen widget from Settings
 lib/guide.dart          # First-launch guide and the help screen
 lib/rating.dart         # Rating on Google Play, only in the Play build
-android/.../kotlin/     # Android alarms and alerts (follow the saved schedule, no timer rules)
+android/.../kotlin/     # Android alarms, alerts and widget (follow the saved plans, no timer rules)
 lib/apple_*.dart        # Connects the timer to macOS and iOS reminders
 lib/macos_*.dart lib/ios_*.dart  # macOS and iOS reminders and saved timer
 lib/instance_lock.dart  # Lets only the first desktop copy save

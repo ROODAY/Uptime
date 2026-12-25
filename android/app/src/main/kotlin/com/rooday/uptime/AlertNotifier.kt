@@ -89,7 +89,9 @@ object AlertNotifier {
                     Notification.Action.Builder(
                         Icon.createWithResource(context, iconFor(alert.icon)),
                         b.label,
-                        buttonIntent(context, i, b, alert),
+                        tapIntent(
+                            context, BUTTON_REQUEST + i, b.id, alert.control, alert.phaseEndMs,
+                        ),
                     ).build()
                 )
             }
@@ -160,14 +162,15 @@ object AlertNotifier {
             .setVibrate(if (channel == WARNING) warningVibration else switchVibration)
     }
 
-    private fun iconFor(icon: String) = when (icon) {
+    fun iconFor(icon: String) = when (icon) {
         "sit" -> R.drawable.ic_stat_sit
         "stand" -> R.drawable.ic_stat_stand
         "walk" -> R.drawable.ic_stat_walk
         else -> R.drawable.ic_stat_notify
     }
 
-    private fun contentIntent(context: Context): PendingIntent {
+    /** Opens the app. */
+    fun contentIntent(context: Context): PendingIntent {
         val intent = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         return PendingIntent.getActivity(
@@ -177,26 +180,29 @@ object AlertNotifier {
     }
 
     /**
+     * What a button on an alert or the widget sends to [ButtonReceiver].
+     *
      * The tap time is left out: the receiver adds it. The data makes the intent this button's
      * and this alert's own; otherwise a newer alert would change what a button still on screen
      * sends. A warning and the phase-over alert after it differ only in their buttons.
      */
-    private fun buttonIntent(
+    fun tapIntent(
         context: Context,
-        index: Int,
-        button: AlertButton,
-        alert: Alert,
+        requestCode: Int,
+        action: String,
+        control: String,
+        phaseEndMs: Long,
     ): PendingIntent {
         val intent = Intent(context, ButtonReceiver::class.java)
             .setData(
-                Uri.fromParts("uptime", "${button.id}/${alert.control}/${alert.phaseEndMs}", null)
+                Uri.fromParts("uptime", "$action/$control/$phaseEndMs", null)
             )
             .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
-            .putExtra(EXTRA_ACTION, button.id)
-            .putExtra(EXTRA_CONTROL, alert.control)
-            .putExtra(EXTRA_PHASE_END, alert.phaseEndMs)
+            .putExtra(EXTRA_ACTION, action)
+            .putExtra(EXTRA_CONTROL, control)
+            .putExtra(EXTRA_PHASE_END, phaseEndMs)
         return PendingIntent.getBroadcast(
-            context, BUTTON_REQUEST + index, intent,
+            context, requestCode, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
     }

@@ -42,6 +42,19 @@ class TimerChannel(
             when (call.method) {
                 "load" -> load()
                 "commit" -> commit(call)
+                "saveWidgetPlan" -> {
+                    TimerStorage.saveWidgetPlan(
+                        context, call.argument<Number>("base")!!.toInt(),
+                        call.argument<String>("widget")!!,
+                    )
+                    TimerWidget.refresh(context)
+                    null
+                }
+                "canAddWidget" -> TimerWidget.canAdd(context)
+                "addWidget" -> {
+                    TimerWidget.add(context)
+                    null
+                }
                 "repair" -> {
                     AlertChain.repair(context, showMissed = false)
                     null
@@ -99,6 +112,7 @@ class TimerChannel(
         plannedMs = call.argument<Number>("plannedMs")!!.toLong(),
         clearShown = call.argument<Boolean>("clearShown")!!,
         show = call.argument<String>("show")?.let { TimerStorage.parseAlert(it) },
+        widgetJson = call.argument<String>("widget"),
     )
 
     /** Android's page for this app. Before Android 12 there is none. */

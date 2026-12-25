@@ -254,6 +254,22 @@ class _Maker {
       );
 }
 
+/// The phases that follow by themselves, up to and including the one that is
+/// [session]'s phase again. Null for a corrupt session that never comes round.
+List<TimerSession>? automaticRound(TimerSession session) {
+  final round = <TimerSession>[];
+  final cap = 4 * session.settings.walkFrequency + 8;
+  var cur = session;
+  while (round.length < cap) {
+    cur = cur.onPhaseEnd();
+    round.add(cur);
+    if (cur.phase == session.phase && cur.walkCycles == session.walkCycles) {
+      return round;
+    }
+  }
+  return null;
+}
+
 /// Every alert still to come for [session]. Empty when paused.
 AlertSchedule planAlerts(TimerSession session, DateTime now) {
   if (session.isPaused) return AlertSchedule.empty;
@@ -288,16 +304,11 @@ AlertSchedule planAlerts(TimerSession session, DateTime now) {
   }
   if (end.isAfter(n)) once.add(make.phaseSwitch(first.phase, end));
 
-  // The following phases, up to and including the one that is this phase
-  // again. The cap only stops a corrupt session (one that never comes round)
-  // from looping.
+  final round = automaticRound(session);
+  if (round == null) return AlertSchedule(once: once);
   final repeating = <Alert>[];
   var period = Duration.zero;
-  var cur = first;
-  var rounds = 0;
-  final cap = 4 * s.walkFrequency + 8;
-  var closed = false;
-  while (rounds++ < cap) {
+  for (final cur in round) {
     final curEnd = cur.phaseEndsAt!;
     final next = cur.onPhaseEnd();
     if (s.warningEnabled && s.lengthOf(cur.phase) > s.units(s.warningTime)) {
@@ -305,13 +316,7 @@ AlertSchedule planAlerts(TimerSession session, DateTime now) {
     }
     repeating.add(make.phaseSwitch(next.phase, curEnd));
     period += s.lengthOf(cur.phase);
-    if (cur.phase == session.phase && cur.walkCycles == session.walkCycles) {
-      closed = true;
-      break;
-    }
-    cur = next;
   }
-  if (!closed) return AlertSchedule(once: once);
   return AlertSchedule(
     once: once,
     repeating: repeating,

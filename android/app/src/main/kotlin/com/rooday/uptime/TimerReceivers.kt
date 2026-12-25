@@ -17,6 +17,8 @@ class ChainReceiver : BroadcastReceiver() {
                 AlertChain.repair(context, showMissed = false, exactJustAllowed = true)
             // Sent for small automatic corrections too.
             Intent.ACTION_TIME_CHANGED -> AlertChain.repair(context, showMissed = false)
+            // Start on the widget opens the app while notifications are off.
+            NOTIFICATIONS_CHANGED -> TimerWidget.refresh(context)
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 AlertChain.repair(context, showMissed = true)
                 takeOverIfNeeded(context)
@@ -29,6 +31,11 @@ class ChainReceiver : BroadcastReceiver() {
                 takeOverIfNeeded(context)
             }
         }
+    }
+
+    private companion object {
+        /** `NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED`, sent from Android 9. */
+        const val NOTIFICATIONS_CHANGED = "android.app.action.APP_BLOCK_STATE_CHANGED"
     }
 
     /** After an update; on a restart too, in case it failed then. */
@@ -55,7 +62,7 @@ class ChainReceiver : BroadcastReceiver() {
     }
 }
 
-/** Gets taps on an alert's buttons. Dart decides what they do. */
+/** Gets taps on the buttons of an alert or the widget. Dart decides what they do. */
 class ButtonReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val atMs = System.currentTimeMillis()
@@ -65,6 +72,10 @@ class ButtonReceiver : BroadcastReceiver() {
         val pending = goAsync()
         BackgroundTimer.tap(
             context, intent.getStringExtra(AlertNotifier.EXTRA_ACTION), control, phaseEndMs, atMs,
-        ) { pending.finish() }
+        ) {
+            // A tap that changed nothing was drawn for an older state.
+            TimerWidget.refresh(context)
+            pending.finish()
+        }
     }
 }

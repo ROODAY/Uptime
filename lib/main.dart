@@ -11,6 +11,7 @@ import 'android_timer.dart';
 import 'desktop_tray.dart';
 import 'exact_alarm.dart';
 import 'guide.dart';
+import 'home_widget.dart';
 import 'instance_lock.dart';
 import 'rating.dart';
 import 'reminders.dart';
@@ -1006,6 +1007,7 @@ class SettingsScreen extends StatelessWidget {
             ),
           ],
           if (exactAlarm.supported) _ExactAlarmSection(exactAlarm: exactAlarm),
+          HomeWidgetSection(homeWidget: HomeWidget()),
           const Divider(),
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 16, 16, 8),

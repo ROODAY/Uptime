@@ -50,7 +50,7 @@ void main() {
   });
 
   test('a second identical tap changes nothing', () {
-    for (final a in AlertAction.values) {
+    for (final a in AlertAction.values.take(5)) {
       final tap = tapFor(s, a, m(40));
       final first = applyTap(s, tap)!;
       expect(applyTap(first, tap), isNull, reason: a.id);
@@ -75,6 +75,57 @@ void main() {
       at: m(12),
     );
     expect(applyTap(p, tap), isNull);
+  });
+
+  group('from the widget', () {
+    const mine = TimerSettings(sitMinutes: 45);
+    AlertTap tap(AlertAction a, String control, DateTime at) =>
+        AlertTap(action: a, control: control, phaseEndMs: 0, at: at);
+
+    test('start uses the settings, as of the tap', () {
+      final r = applyWidgetTap(null, tap(AlertAction.start, 'none', m(3)), mine)!;
+      expect((r.session!.phase, r.session!.phaseEndsAt), (Phase.sit, m(48)));
+    });
+
+    test('start does nothing to a timer that is there', () {
+      for (final there in [s, s.pause(m(1))]) {
+        final start = tap(AlertAction.start, there.control, m(3));
+        expect(applyWidgetTap(there, start, mine), isNull);
+      }
+    });
+
+    test('resume, also when over', () {
+      final p = s.pause(m(10));
+      final r = applyWidgetTap(p, tap(AlertAction.resume, p.control, m(60)), mine)!;
+      expect(r.session!.phaseEndsAt, m(80));
+      final late = s.pause(m(33));
+      final o =
+          applyWidgetTap(late, tap(AlertAction.resume, late.control, m(60)), mine)!;
+      expect(o.session!.over(m(60)), const Duration(minutes: 3));
+    });
+
+    test('stop only a paused timer', () {
+      final p = s.pause(m(10));
+      expect(applyWidgetTap(p, tap(AlertAction.stop, p.control, m(11)), mine),
+          (session: null));
+      expect(applyWidgetTap(s, tap(AlertAction.stop, s.control, m(11)), mine),
+          isNull);
+    });
+
+    test('resume and stop drawn for an older state are stale', () {
+      final old = s.pause(m(10));
+      final now = old.resume(m(11)).pause(m(12));
+      for (final a in [AlertAction.resume, AlertAction.stop]) {
+        expect(applyWidgetTap(now, tap(a, old.control, m(13)), mine), isNull);
+        expect(applyWidgetTap(null, tap(a, old.control, m(13)), mine), isNull);
+      }
+      expect(applyTap(s, tap(AlertAction.resume, s.control, m(1))), isNull);
+    });
+
+    test('an alert button works as before', () {
+      final r = applyWidgetTap(s, tapFor(s, AlertAction.pause, m(4)), mine)!;
+      expect(r.session!.isPaused, isTrue);
+    });
   });
 
   test('encode and decode', () {

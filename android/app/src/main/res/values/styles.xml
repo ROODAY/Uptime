@@ -19,4 +19,33 @@
     <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
         <item name="android:windowBackground">?android:colorBackground</item>
     </style>
+    <!-- The home screen widget -->
+    <style name="WidgetTitle">
+        <item name="android:textColor">@color/widget_secondary</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+    <style name="WidgetTime">
+        <item name="android:textColor">@color/widget_text</item>
+        <item name="android:textSize">18sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+    <style name="WidgetButton">
+        <item name="android:background">@drawable/widget_button_tonal</item>
+        <item name="android:textColor">@color/widget_on_tonal</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingStart">12dp</item>
+        <item name="android:paddingEnd">12dp</item>
+        <item name="android:layout_marginStart">4dp</item>
+    </style>
+    <style name="WidgetButton.Primary">
+        <item name="android:background">@drawable/widget_button_primary</item>
+        <item name="android:textColor">@color/widget_on_primary</item>
+    </style>
 </resources>
