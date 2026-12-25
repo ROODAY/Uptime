@@ -23,6 +23,10 @@ object AlertNotifier {
     const val EXTRA_ACTION = "action"
     const val EXTRA_CONTROL = "control"
     const val EXTRA_PHASE_END = "phaseEndMs"
+
+    // Notification.EXTRA_PREFER_SMALL_ICON from Android 17, which otherwise shows the app's icon
+    // in place of the small one. Older versions ignore it.
+    private const val EXTRA_PREFER_SMALL_ICON = "android.app.preferSmallIcon"
     private const val CONTENT_REQUEST = 2
     private const val BUTTON_REQUEST = 10
     private const val MAX_BUTTONS = 3
@@ -63,7 +67,6 @@ object AlertNotifier {
             val now = System.currentTimeMillis()
             val builder = builder(context, alert.channel)
                 .setSmallIcon(iconFor(alert.icon))
-                // Some phones show the app's own icon in place of the small one.
                 .setLargeIcon(pictureFor(alert.icon)?.let { Icon.createWithResource(context, it) })
                 .setContentTitle(alert.title)
                 .setContentText(alert.bodyAt(now))
@@ -75,6 +78,7 @@ object AlertNotifier {
                 .addExtras(Bundle().apply {
                     putString(EXTRA_CONTROL, alert.control)
                     putLong(EXTRA_PHASE_END, alert.phaseEndMs)
+                    putBoolean(EXTRA_PREFER_SMALL_ICON, true)
                 })
             alert.clearAfterMs?.let { clearAfter ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
