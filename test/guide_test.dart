@@ -47,20 +47,21 @@ void main() {
   group('shouldShowGuide', () {
     test('on a first launch, until it has been seen', () async {
       expect(InstanceLock.isPrimary, isTrue);
-      expect(await shouldShowGuide(hasSession: false), isTrue);
+      expect(await shouldShowGuide(usedBefore: false), isTrue);
+      // Closed halfway: by now Android's timer store exists.
+      expect(await shouldShowGuide(usedBefore: true), isTrue);
       await markGuideSeen();
-      expect(await shouldShowGuide(hasSession: false), isFalse);
+      expect(await shouldShowGuide(usedBefore: false), isFalse);
     });
 
-    test('not after an update with a timer, also once it is stopped',
-        () async {
-      expect(await shouldShowGuide(hasSession: true), isFalse);
-      expect(await shouldShowGuide(hasSession: false), isFalse);
+    test('not after an update, also once the timer is stopped', () async {
+      expect(await shouldShowGuide(usedBefore: true), isFalse);
+      expect(await shouldShowGuide(usedBefore: false), isFalse);
     });
 
     test('not after an update with anything saved', () async {
       SharedPreferences.setMockInitialValues({'exact_alarm_explained': true});
-      expect(await shouldShowGuide(hasSession: false), isFalse);
+      expect(await shouldShowGuide(usedBefore: false), isFalse);
     });
   });
 

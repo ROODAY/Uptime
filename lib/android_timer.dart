@@ -37,6 +37,10 @@ class AndroidTimerStore extends PrefsTimerStore implements SharedTimerStore {
   /// The session as last loaded or committed here.
   TimerSession? _last;
 
+  /// True if nothing had been saved here before this launch.
+  bool get startedEmpty => _startedEmpty;
+  bool _startedEmpty = false;
+
   /// Takes over the timer alpha.8 saved if nothing has been saved here yet.
   @override
   Future<StoredSession> load() async => await _read() ?? await _takeOver();
@@ -50,6 +54,7 @@ class AndroidTimerStore extends PrefsTimerStore implements SharedTimerStore {
   }
 
   Future<StoredSession> _takeOver() async {
+    _startedEmpty = true;
     final plannedAt = _clock();
     // Throws here if the old timer can't be read, before anything is changed.
     await SharedPreferences.getInstance();

@@ -68,8 +68,10 @@ Future<void> main() async {
     print('[ERROR] Failed to load the timer: $e');
   }
   if (Platform.isAndroid) repairAndroidReminders();
-  final showGuide =
-      await shouldShowGuide(hasSession: controller.session != null);
+  final showGuide = await shouldShowGuide(
+    usedBefore: controller.session != null ||
+        (store is AndroidTimerStore && !store.startedEmpty),
+  );
   runApp(MainApp(
     controller: controller,
     reminders: reminders,
