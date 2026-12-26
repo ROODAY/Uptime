@@ -237,7 +237,8 @@ List<({String question, String answer})> _answers(TargetPlatform platform) => [
         TargetPlatform.android => (
             question: 'Can I close the app?',
             answer: 'Yes. The timer and its reminders keep going, and you can '
-                'answer from the notification. Use Stop to end the timer.',
+                'answer from the notification or the home screen widget. Use '
+                'Stop to end the timer.',
           ),
         TargetPlatform.windows || TargetPlatform.linux => (
             question: 'Can I close the window?',

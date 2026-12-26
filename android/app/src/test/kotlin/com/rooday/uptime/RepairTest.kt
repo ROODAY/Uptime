@@ -74,7 +74,7 @@ class RepairTest {
         )
     }
 
-    @Test fun `a restart shows what was missed`() {
+    @Test fun `an update shows what was missed`() {
         assertEquals(Repair(arm = true, deliver = true), plan(null, later, showMissed = true))
     }
 }

@@ -53,6 +53,10 @@ object BackgroundTimer {
         queue.add(Job(context.applicationContext, "tap", arguments), onFinished)
     }
 
+    /** Plans what the widget shows for a timer saved without that. [onFinished] as for [tap]. */
+    fun planWidget(context: Context, onFinished: () -> Unit) =
+        queue.add(Job(context.applicationContext, "planWidget", null), onFinished)
+
     /** Moves a timer saved by alpha.8 to [TimerStorage]. [onFinished] as for [tap]. */
     fun takeOver(context: Context, onFinished: () -> Unit) =
         queue.add(Job(context.applicationContext, "takeOver", null), onFinished)

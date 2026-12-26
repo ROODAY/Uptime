@@ -1,0 +1,10 @@
+<resources>
+    <color name="widget_background">#FF211F26</color>
+    <color name="widget_text">#FFE6E0E9</color>
+    <color name="widget_secondary">#FFCAC4D0</color>
+    <color name="widget_primary">#FFD0BCFF</color>
+    <color name="widget_on_primary">#FF381E72</color>
+    <color name="widget_tonal">#FF4A4458</color>
+    <color name="widget_on_tonal">#FFE8DEF8</color>
+    <color name="widget_over">#FF5C1A17</color>
+</resources>

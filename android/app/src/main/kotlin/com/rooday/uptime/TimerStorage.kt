@@ -11,6 +11,8 @@ data class TimerState(
     val session: String?,
     val schedule: AlertSchedule?,
     val handledMs: Long,
+    /** Null without a session, and for a timer saved before there was a widget. */
+    val widget: WidgetPlan?,
 )
 
 /**
@@ -51,6 +53,7 @@ object TimerStorage {
         session: String?,
         scheduleJson: String?,
         plannedMs: Long,
+        widgetJson: String?,
     ): Int? {
         if (scheduleJson != null) {
             try {
@@ -61,8 +64,19 @@ object TimerStorage {
         }
         if ((read(context)?.revision ?: 0) != base) return null
         val revision = base + 1
-        write(context, revision, session, scheduleJson, plannedMs)
+        write(context, revision, session, scheduleJson, plannedMs, widgetJson)
         return revision
+    }
+
+    /** Adds what the widget shows, and changes nothing else. Not if there was a commit since. */
+    @Synchronized
+    fun saveWidgetPlan(context: Context, base: Int, widgetJson: String) {
+        val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        val json = JSONObject(prefs.getString(KEY, null) ?: return)
+        if (json.getInt("revision") != base) return
+        if (!prefs.edit().putString(KEY, json.put("widget", widgetJson).toString()).commit()) {
+            Log.e(TAG, "Could not save what the widget shows")
+        }
     }
 
     /** False if the stored revision isn't [revision]. */
@@ -114,12 +128,14 @@ object TimerStorage {
         session: String?,
         scheduleJson: String?,
         handledMs: Long,
+        widgetJson: String?,
     ) {
         val json = JSONObject()
             .put("revision", revision)
             .put("session", session ?: JSONObject.NULL)
             .put("schedule", scheduleJson ?: JSONObject.NULL)
             .put("handledMs", handledMs)
+            .put("widget", widgetJson ?: JSONObject.NULL)
         val saved = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
             .putString(KEY, json.toString()).commit()
         if (!saved) Log.e(TAG, "Could not save the timer")
@@ -136,10 +152,44 @@ object TimerStorage {
                 parseSchedule(JSONObject(json.getString("schedule")))
             },
             handledMs = json.getLong("handledMs"),
+            widget = if (json.isNull("widget")) null else parseWidget(json.getString("widget")),
         )
     } catch (e: JSONException) {
         Log.e(TAG, "The saved timer is unreadable", e)
         null
+    }
+
+    /** Reads what `WidgetPlan.toJson()` in Dart writes. Unreadable, only the widget is lost. */
+    private fun parseWidget(text: String): WidgetPlan? = try {
+        val json = JSONObject(text)
+        WidgetPlan(
+            once = parseFrames(json.getJSONArray("once")),
+            repeating = parseFrames(json.getJSONArray("repeat")),
+            periodMs = json.getLong("periodMs"),
+        )
+    } catch (e: JSONException) {
+        Log.e(TAG, "What the widget shows is unreadable", e)
+        null
+    }
+
+    private fun parseFrames(array: JSONArray) = (0 until array.length()).map { i ->
+        val f = array.getJSONObject(i)
+        WidgetFrame(
+            atMs = f.getLong("atMs"),
+            state = f.getString("state"),
+            icon = f.getString("icon"),
+            title = f.getString("title"),
+            shortTitle = f.getString("shortTitle"),
+            control = f.getString("control"),
+            endsAtMs = if (f.isNull("endsAtMs")) null else f.getLong("endsAtMs"),
+            leftMs = if (f.isNull("leftMs")) null else f.getLong("leftMs"),
+            buttons = parseButtons(f.getJSONArray("actions")),
+        )
+    }
+
+    private fun parseButtons(array: JSONArray) = (0 until array.length()).map { i ->
+        val b = array.getJSONObject(i)
+        AlertButton(b.getString("id"), b.getString("label"))
     }
 
     /** Reads what `AlertSchedule.toJson()` in Dart writes. */
@@ -161,7 +211,6 @@ object TimerStorage {
         (0 until array.length()).map { i -> parseAlert(array.getJSONObject(i)) }
 
     private fun parseAlert(a: JSONObject): Alert {
-        val buttons = a.getJSONArray("actions")
         return Alert(
             atMs = a.getLong("atMs"),
             title = a.getString("title"),
@@ -172,10 +221,7 @@ object TimerStorage {
             phaseEndMs = a.getLong("phaseEndMs"),
             control = a.getString("control"),
             unitMs = a.getLong("unitMs"),
-            buttons = (0 until buttons.length()).map { j ->
-                val b = buttons.getJSONObject(j)
-                AlertButton(b.getString("id"), b.getString("label"))
-            },
+            buttons = parseButtons(a.getJSONArray("actions")),
         )
     }
 }

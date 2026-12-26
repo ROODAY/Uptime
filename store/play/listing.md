@@ -35,7 +35,7 @@ STAY IN CONTROL
 • Add time, switch early, pause or stop whenever you like
 • Keep the screen on and use your phone as a desk timer
 • Light and dark themes
-• Your timer carries on after you restart your phone
+• See and control the timer from a home screen widget
 
 PRIVATE BY DESIGN
 • No account, no ads and no tracking

@@ -84,7 +84,7 @@ private const val NEAR_MS = 10_000L
 private const val CORRECTION_MS = 60_000L
 
 /** [handledMs], or null if it no longer counts because the clock moved back. */
-private fun handledBy(nowMs: Long, handledMs: Long): Long? =
+fun handledBy(nowMs: Long, handledMs: Long): Long? =
     handledMs.takeIf { it <= nowMs + CORRECTION_MS }
 
 /**

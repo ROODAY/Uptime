@@ -1,0 +1,7 @@
+<resources>
+    <string name="widget_title">Uptime</string>
+    <string name="widget_description">See and answer your timer</string>
+    <string name="widget_ready">Ready</string>
+    <string name="widget_start">Start</string>
+    <string name="widget_over">%s over</string>
+</resources>

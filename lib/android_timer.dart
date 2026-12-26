@@ -10,6 +10,7 @@ import 'timer/alert_schedule.dart';
 import 'timer/alert_tap.dart';
 import 'timer/timer_session.dart';
 import 'timer/timer_store.dart';
+import 'timer/widget_plan.dart';
 
 /// The other end is TimerChannel.kt.
 const _channel = MethodChannel('com.rooday.uptime/timer');
@@ -109,6 +110,9 @@ class AndroidTimerStore extends PrefsTimerStore implements SharedTimerStore {
       'plannedMs': plannedAt.millisecondsSinceEpoch,
       'clearShown': clearShown,
       'show': show == null ? null : jsonEncode(show.toJson()),
+      'widget': session == null
+          ? null
+          : jsonEncode(planWidget(session, plannedAt).toJson()),
     });
     if (revision == null) return null;
     final before = _last?.at(plannedAt).phase;
@@ -119,6 +123,17 @@ class AndroidTimerStore extends PrefsTimerStore implements SharedTimerStore {
           (Object e) => _log('count a switch', e));
     }
     return revision;
+  }
+
+  /// Plans what the widget shows for a timer saved before there was one.
+  Future<void> addWidgetPlan() async {
+    final stored = await load();
+    final session = stored.session;
+    if (session == null) return;
+    await _channel.invokeMethod<void>('saveWidgetPlan', {
+      'base': stored.revision,
+      'widget': jsonEncode(planWidget(session, _clock()).toJson()),
+    });
   }
 
   @override
@@ -166,6 +181,13 @@ Future<void> askPlayForRating() => _channel.invokeMethod<void>('askForRating');
 /// Opens Uptime's page in the Play Store.
 Future<void> openPlayListing() => _channel.invokeMethod<void>('openListing');
 
+/// Whether the launcher lets an app offer its widget. From Android 8.
+Future<bool> canAddAndroidWidget() async =>
+    await _channel.invokeMethod<bool>('canAddWidget') ?? false;
+
+/// Asks the launcher to add the widget; it asks the user.
+Future<void> addAndroidWidget() => _channel.invokeMethod<void>('addWidget');
+
 /// Shows a test alert now. False if it could not be shown.
 Future<bool> showAndroidTest(String title, String body) async =>
     await _channel
@@ -178,21 +200,24 @@ Future<void> handleTap(SharedTimerStore store, AlertTap tap) async {
   try {
     for (var i = 0; i <= _maxConflicts; i++) {
       final stored = await store.load();
-      final session = stored.session;
-      final next = session == null ? null : applyTap(session, tap);
-      if (next == null) return;
+      final settings = tap.action == AlertAction.start
+          ? await store.loadSettings()
+          : const TimerSettings();
+      final result = applyWidgetTap(stored.session, tap, settings);
+      if (result == null) return;
+      final next = result.session;
       final revision = await store.commit(
         base: stored.revision,
         session: next,
-        schedule: planAlerts(next, tap.at),
+        schedule: next == null ? AlertSchedule.empty : planAlerts(next, tap.at),
         plannedAt: tap.at,
-        show: alertAfter(tap, next, tap.at),
+        show: next == null ? null : alertAfter(tap, next, tap.at),
       );
       if (revision != null) return;
     }
     throw StateError('another writer was first every time');
   } catch (e) {
-    _log('apply "${tap.action.id}" from an alert', e);
+    _log('apply "${tap.action.id}" from an alert or the widget', e);
   }
 }
 
@@ -213,6 +238,12 @@ Future<void> timerBackgroundMain() async {
           await store.load();
         } catch (e) {
           _log('take over the alpha.8 timer', e);
+        }
+      case 'planWidget':
+        try {
+          await store.addWidgetPlan();
+        } catch (e) {
+          _log('plan the widget', e);
         }
       default:
         return; // `changed`: nothing is kept here.

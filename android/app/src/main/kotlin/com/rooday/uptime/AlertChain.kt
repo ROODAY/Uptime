@@ -18,7 +18,7 @@ object AlertChain {
     /**
      * Saves the timer ([TimerStorage.commit]), then sets its alarm, clears the last alert if
      * [clearShown], and shows what has come due since [plannedMs], otherwise [show]. Null if
-     * another writer was first; then nothing has changed.
+     * another writer was first; then nothing has changed. [widgetJson] is what the widget shows.
      */
     fun commit(
         context: Context,
@@ -28,23 +28,32 @@ object AlertChain {
         plannedMs: Long,
         clearShown: Boolean,
         show: Alert?,
-    ): Int? = synchronized(TimerStorage) {
-        val revision = TimerStorage.commit(context, base, session, scheduleJson, plannedMs)
-            ?: return null
-        val now = System.currentTimeMillis()
-        val state = TimerStorage.read(context)
-        arm(context, state, now)
-        if (clearShown) AlertNotifier.clear(context)
-        deliver(context, state, now, otherwise = show)
-        revision
+        widgetJson: String?,
+    ): Int? {
+        val revision = synchronized(TimerStorage) {
+            val saved = TimerStorage.commit(
+                context, base, session, scheduleJson, plannedMs, widgetJson,
+            ) ?: return null
+            val now = System.currentTimeMillis()
+            val state = TimerStorage.read(context)
+            arm(context, state, now)
+            if (clearShown) AlertNotifier.clear(context)
+            deliver(context, state, now, otherwise = show)
+            saved
+        }
+        TimerWidget.refresh(context)
+        return revision
     }
 
     /** Arms first, then marks handled and shows what is due. */
-    fun onAlarm(context: Context) = synchronized(TimerStorage) {
-        val now = System.currentTimeMillis()
-        val state = TimerStorage.read(context)
-        arm(context, state, now)
-        deliver(context, state, now)
+    fun onAlarm(context: Context) {
+        synchronized(TimerStorage) {
+            val now = System.currentTimeMillis()
+            val state = TimerStorage.read(context)
+            arm(context, state, now)
+            deliver(context, state, now)
+        }
+        TimerWidget.refresh(context)
     }
 
     /**
@@ -56,7 +65,12 @@ object AlertChain {
         context: Context,
         showMissed: Boolean,
         exactJustAllowed: Boolean = false,
-    ) = synchronized(TimerStorage) {
+    ) {
+        synchronized(TimerStorage) { repairLocked(context, showMissed, exactJustAllowed) }
+        TimerWidget.refresh(context)
+    }
+
+    private fun repairLocked(context: Context, showMissed: Boolean, exactJustAllowed: Boolean) {
         val now = System.currentTimeMillis()
         val state = TimerStorage.read(context)
         val plan = planRepair(

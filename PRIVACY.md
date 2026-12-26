@@ -2,7 +2,7 @@
 
 Also published at <https://rooday.com/Uptime/privacy.html>. Keep the two in sync.
 
-_Last updated: December 25, 2026_
+_Last updated: December 26, 2026_
 
 Uptime is a sit/stand timer developed by Rudhra Raveendran ("ROODAY"). This policy applies to the Uptime app on all platforms (Android, Windows, iOS, macOS, and Linux), including the version distributed on Google Play.
 
@@ -31,7 +31,6 @@ On Android, Uptime asks for these permissions, used only on your device:
 - **Notifications**: to remind you when it's time to sit, stand, or walk.
 - **Alarms & reminders (exact alarms)**: so reminders arrive on time.
 - **Vibrate**: to vibrate when a reminder arrives.
-- **Run at startup**: to restore reminders after your device restarts.
 
 Uptime does not request internet access on Android and does not access your contacts, location, camera, microphone, files, or any other personal information.
 

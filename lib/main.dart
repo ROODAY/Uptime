@@ -11,6 +11,7 @@ import 'android_timer.dart';
 import 'desktop_tray.dart';
 import 'exact_alarm.dart';
 import 'guide.dart';
+import 'home_widget.dart';
 import 'instance_lock.dart';
 import 'rating.dart';
 import 'reminders.dart';
@@ -451,9 +452,11 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   /// Rounds up, so a fresh 30 minute phase reads 30:00, not 29:59.
   String _formatTime(Duration d) {
     final seconds = (d.inMilliseconds + 999) ~/ 1000;
-    final m = (seconds ~/ 60).toString().padLeft(2, '0');
+    final h = seconds ~/ 3600;
+    final m = (seconds ~/ 60 % 60).toString().padLeft(2, '0');
     final s = (seconds % 60).toString().padLeft(2, '0');
-    return '$m:$s';
+    // As Android's own clock on the widget.
+    return h > 0 ? '$h:$m:$s' : '$m:$s';
   }
 
   @override
@@ -1006,6 +1009,7 @@ class SettingsScreen extends StatelessWidget {
             ),
           ],
           if (exactAlarm.supported) _ExactAlarmSection(exactAlarm: exactAlarm),
+          HomeWidgetSection(homeWidget: HomeWidget()),
           const Divider(),
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
