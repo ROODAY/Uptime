@@ -35,20 +35,20 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal">
-    <TextView
+    <Button
         android:id="@+id/button1"
         style="@style/WidgetButton.Primary"
         android:layout_marginStart="0dp"
         android:layout_width="wrap_content"
         android:layout_height="40dp"
         android:visibility="gone" />
-    <TextView
+    <Button
         android:id="@+id/button2"
         style="@style/WidgetButton"
         android:layout_width="wrap_content"
         android:layout_height="40dp"
         android:visibility="gone" />
-    <TextView
+    <Button
         android:id="@+id/button3"
         style="@style/WidgetButton"
         android:layout_width="wrap_content"

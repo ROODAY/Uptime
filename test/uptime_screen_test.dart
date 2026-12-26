@@ -393,6 +393,34 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('a screen reader hears what each slider sets, with its unit',
+      (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(accessibleNavigation: true);
+    addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final semantics = tester.ensureSemantics();
+    await open(tester);
+    for (final (name, value, more) in [
+      ('Sit', '${controller.settings.sitMinutes} minutes', null),
+      ('Stand', '${controller.settings.standMinutes} minutes', null),
+      ('Remind me every', '5 minutes', '6 minutes'),
+    ]) {
+      final slider = find.semantics.byPredicate((node) =>
+          node.label == name && node.getSemanticsData().flagsCollection.isSlider);
+      expect(slider, findsOne, reason: name);
+      final data = slider.evaluate().single.getSemanticsData();
+      expect(data.value, value);
+      if (more != null) expect(data.increasedValue, more);
+    }
+    tester.semantics.increase(find.semantics.byPredicate(
+        (node) => node.label == 'Remind me every'));
+    await tester.pump();
+    expect(controller.settings.nudgeMinutes, 6);
+    semantics.dispose();
+    await close(tester);
+  });
+
   testWidgets('the confirm switch and the nudge slider', (tester) async {
     await open(tester);
     expect(find.text('Confirm each switch'), findsOneWidget);
