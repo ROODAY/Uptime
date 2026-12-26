@@ -66,7 +66,6 @@ Uptime fixes that. Set how long you want to sit and stand (and, if you like, tak
 | Delay 5 / Delay 10 buttons on the warning | Yes | Yes | Yes | Yes | Yes, opens the app |
 | Reminders with the app closed | Yes | No | No | No | Limited |
 | Timer resumes after closing the app | Yes | Yes | Yes | No | Limited |
-| Restored after a restart | Yes | Reopen the app | Reopen the app | No | Untested |
 | System tray | n/a | Yes | Yes | No | n/a |
 | Home screen widget | Yes | n/a | n/a | n/a | No |
 
@@ -108,7 +107,6 @@ Uptime fixes that. Set how long you want to sit and stand (and, if you like, tak
 | --- | --- |
 | Notifications | To tell you when to switch phases. |
 | Alarms & reminders (exact alarms) | So reminders fire on time instead of being batched by the system. Uptime explains this once and doesn't ask again. Without it the timer still works, but reminders may be late. Settings shows whether it is on. |
-| Run at startup | To set reminders again after the phone restarts. |
 | Vibrate | Vibration on reminders. |
 
 Uptime does not request internet access.
@@ -184,7 +182,6 @@ Contributions are welcome, whether a bug report, a feature idea, or a pull reque
 - [ ] Google Play release
 - [x] Remember timer settings between launches
 - [x] Resume a running timer after the app is closed (see [what works where](#what-works-where))
-- [x] Restore reminders after a device restart
 - [x] Confirm each switch, with nudges (Android, Windows, Linux)
 - [ ] iOS and macOS, including confirming and nudges
 - [x] Automated builds via GitHub Actions
