@@ -715,6 +715,36 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
     // Saved values may lie outside a control's range: keep them drawable.
     double inRange(int v, double min, double max) =>
         v.toDouble().clamp(min, max);
+    final spokenUnit = s.useSeconds ? 'second' : 'minute';
+    // Screen readers read out the pop-up's text too, so it goes while one is on.
+    final popUp = !MediaQuery.accessibleNavigationOf(context);
+    // One stop for a screen reader: "25 minutes, Sit".
+    Widget slider(String name, int value, double min, double max, int divisions,
+            void Function(int) onChanged) =>
+        Row(
+          children: [
+            ExcludeSemantics(child: Text(name)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: MergeSemantics(
+                child: Semantics(
+                  label: name.replaceAll(':', ''),
+                  child: Slider(
+                    value: inRange(value, min, max),
+                    min: min,
+                    max: max,
+                    divisions: divisions,
+                    label: popUp ? '$value' : null,
+                    semanticFormatterCallback: (v) =>
+                        '${v.round()} $spokenUnit${v.round() == 1 ? '' : 's'}',
+                    onChanged: (v) => onChanged(v.round()),
+                  ),
+                ),
+              ),
+            ),
+            ExcludeSemantics(child: Text('$value $unit')),
+          ],
+        );
     return ListView(
       children: [
         if (kDebugMode)
@@ -741,40 +771,10 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
               ],
             ],
           ),
-        Row(
-          children: [
-            const Text('Sit'),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Slider(
-                value: inRange(s.sitMinutes, 5, 120),
-                min: 5,
-                max: 120,
-                divisions: 23,
-                label: s.sitMinutes.toString(),
-                onChanged: (v) => update(s.copyWith(sitMinutes: v.round())),
-              ),
-            ),
-            Text('${s.sitMinutes} $unit'),
-          ],
-        ),
-        Row(
-          children: [
-            const Text('Stand'),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Slider(
-                value: inRange(s.standMinutes, 5, 120),
-                min: 5,
-                max: 120,
-                divisions: 23,
-                label: s.standMinutes.toString(),
-                onChanged: (v) => update(s.copyWith(standMinutes: v.round())),
-              ),
-            ),
-            Text('${s.standMinutes} $unit'),
-          ],
-        ),
+        slider('Sit', s.sitMinutes, 5, 120, 23,
+            (v) => update(s.copyWith(sitMinutes: v))),
+        slider('Stand', s.standMinutes, 5, 120, 23,
+            (v) => update(s.copyWith(standMinutes: v))),
         SwitchListTile(
           title: const Text('Enable Walk Phase'),
           subtitle: const Text('Adds a short walk every few cycles'),
@@ -782,23 +782,8 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
           onChanged: (v) => update(s.copyWith(walkEnabled: v)),
         ),
         if (s.walkEnabled) ...[
-          Row(
-            children: [
-              const Text('Walk'),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Slider(
-                  value: inRange(s.walkMinutes, 1, 30),
-                  min: 1,
-                  max: 30,
-                  divisions: 29,
-                  label: s.walkMinutes.toString(),
-                  onChanged: (v) => update(s.copyWith(walkMinutes: v.round())),
-                ),
-              ),
-              Text('${s.walkMinutes} $unit'),
-            ],
-          ),
+          slider('Walk', s.walkMinutes, 1, 30, 29,
+              (v) => update(s.copyWith(walkMinutes: v))),
           Row(
             children: [
               const Text('Walk every'),
@@ -829,23 +814,8 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
           onChanged: (v) => update(s.copyWith(warningEnabled: v)),
         ),
         if (s.warningEnabled)
-          Row(
-            children: [
-              const Text('Warn before phase ends:'),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Slider(
-                  value: inRange(s.warningTime, 1, 30),
-                  min: 1,
-                  max: 30,
-                  divisions: 29,
-                  label: s.warningTime.toString(),
-                  onChanged: (v) => update(s.copyWith(warningTime: v.round())),
-                ),
-              ),
-              Text('${s.warningTime} $unit'),
-            ],
-          ),
+          slider('Warn before phase ends:', s.warningTime, 1, 30, 29,
+              (v) => update(s.copyWith(warningTime: v))),
         // macOS and iOS never wait for a confirmed switch.
         if (widget.reminders.apple == null) ...[
           SwitchListTile(
@@ -856,24 +826,8 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
             onChanged: (v) => update(s.copyWith(confirmSwitches: v)),
           ),
           if (s.confirmSwitches)
-            Row(
-              children: [
-                const Text('Remind me every:'),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Slider(
-                    value: inRange(s.nudgeMinutes, 1, 30),
-                    min: 1,
-                    max: 30,
-                    divisions: 29,
-                    label: s.nudgeMinutes.toString(),
-                    onChanged: (v) =>
-                        update(s.copyWith(nudgeMinutes: v.round())),
-                  ),
-                ),
-                Text('${s.nudgeMinutes} $unit'),
-              ],
-            ),
+            slider('Remind me every:', s.nudgeMinutes, 1, 30, 29,
+                (v) => update(s.copyWith(nudgeMinutes: v))),
         ],
         const SizedBox(height: 16),
         Row(
