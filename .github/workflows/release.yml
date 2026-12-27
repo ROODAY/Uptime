@@ -59,7 +59,7 @@ permissions:
   contents: write
 
 env:
-  FLUTTER_VERSION: '3.38.6'
+  FLUTTER_VERSION: '3.47.7'
 
 jobs:
   version:
@@ -301,9 +301,9 @@ jobs:
   ios:
     name: Build iOS
     needs: version
-    # App Store Connect only accepts builds from current Xcode (Xcode 26 now, Xcode 27
-    # from April 2027); bump this runner when Apple raises the requirement.
-    runs-on: macos-26
+    # App Store Connect only accepts builds from current Xcode (Xcode 27
+    # from April 2027); change this runner when Apple raises the requirement.
+    runs-on: xcode-27
     env:
       TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
       PROFILE_NAME: ${{ vars.IOS_PROFILE_NAME }}
