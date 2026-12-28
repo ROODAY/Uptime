@@ -116,7 +116,7 @@ Uptime does not request internet access.
 Uptime is a single [Flutter](https://flutter.dev) app.
 
 **Prerequisites**
-- Flutter SDK (Dart `^3.7.2`)
+- Flutter SDK 3.47.7, the version CI uses
 - For Android: Android SDK + JDK 17
 - For Windows: Visual Studio with the "Desktop development with C++" workload
 - For Linux: `clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev libayatana-appindicator3-dev` (Debian/Ubuntu package names)
