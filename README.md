@@ -146,7 +146,7 @@ Releases are built and published by GitHub Actions when a version tag is pushed.
 ```
 lib/main.dart           # App startup and screens
 lib/timer/              # Timer rules, saved settings and session, alert planning
-lib/reminders.dart      # Delivers reminders on Windows and Linux
+lib/reminders.dart      # Delivers reminders on Windows, Linux and macOS
 lib/android_timer.dart  # Android saved timer, alert buttons and background start
 lib/exact_alarm.dart    # Android's exact alarm permission: explained once, then in Settings
 lib/home_widget.dart    # Adding the Android home screen widget from Settings
