@@ -71,7 +71,7 @@ class IOSTimerStore extends PrefsTimerStore {
     final TimerSession session;
     try {
       final old = await IOSTimerState.load();
-      if (old == null) return _clearOld(); // Missing or unreadable.
+      if (old == null) return await _clearOld(); // Missing or unreadable.
       session = _convert(old);
     } catch (e) {
       _log('read the old timer', e);
