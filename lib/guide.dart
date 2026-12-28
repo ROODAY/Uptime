@@ -39,9 +39,6 @@ void _log(String what, Object e) {
   print('[ERROR] Failed to $what: $e');
 }
 
-bool _isApple(TargetPlatform p) =>
-    p == TargetPlatform.iOS || p == TargetPlatform.macOS;
-
 typedef _GuidePage = ({IconData icon, String title, String text});
 
 List<_GuidePage> _pages(TargetPlatform platform) => [
@@ -54,12 +51,9 @@ List<_GuidePage> _pages(TargetPlatform platform) => [
       (
         icon: Icons.notifications_active_outlined,
         title: 'Uptime tells you when to switch',
-        text: _isApple(platform)
-            ? 'You get a warning shortly before each switch. Need longer? '
-                'Delay it by 5 or 10 minutes from the notification.'
-            : "When it's time, choose Switch, Skip or Pause on the "
-                "notification. The timer waits until you've switched, and "
-                'reminds you until you answer.',
+        text: "When it's time, choose Switch, Skip or Pause on the "
+            "notification. The timer waits until you've switched, and "
+            'reminds you until you answer.',
       ),
       switch (platform) {
         TargetPlatform.android => (
@@ -202,19 +196,17 @@ class _GuidePageView extends StatelessWidget {
 }
 
 List<({String question, String answer})> _answers(TargetPlatform platform) => [
-      if (!_isApple(platform)) ...[
-        (
-          question: 'What does "Confirm each switch" do?',
-          answer: 'When a phase ends, the timer waits and counts the time over '
-              "until you say you've switched. Turn it off and the next phase "
-              'starts by itself.',
-        ),
-        (
-          question: 'What do Switch, Skip and Pause do?',
-          answer: 'Switch starts the next phase. Skip passes over it. Pause '
-              'stops the timer and its reminders until you resume.',
-        ),
-      ],
+      (
+        question: 'What does "Confirm each switch" do?',
+        answer: 'When a phase ends, the timer waits and counts the time over '
+            "until you say you've switched. Turn it off and the next phase "
+            'starts by itself.',
+      ),
+      (
+        question: 'What do Switch, Skip and Pause do?',
+        answer: 'Switch starts the next phase. Skip passes over it. Pause '
+            'stops the timer and its reminders until you resume.',
+      ),
       switch (platform) {
         TargetPlatform.android => (
             question: 'Why are my reminders late?',
@@ -248,13 +240,15 @@ List<({String question, String answer})> _answers(TargetPlatform platform) => [
           ),
         TargetPlatform.macOS => (
             question: 'Can I quit Uptime?',
-            answer: 'Quitting ends the timer. Keep Uptime running to get '
-                'reminders.',
+            answer: 'Quitting stops the reminders until you open Uptime '
+                'again. The timer keeps going.',
           ),
         _ => (
             question: 'Can I close the app?',
-            answer: 'Reminders are set for the next 16 phases. Open Uptime '
-                'now and then to set more.',
+            answer: 'Yes, but reminders are set ahead of time. With "Confirm '
+                'each switch" on, they stop after 12 nudges without an '
+                'answer. With it off, they cover the next 16 phases. Open '
+                'Uptime to set more.',
           ),
       },
     ];

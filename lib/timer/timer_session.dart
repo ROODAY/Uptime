@@ -8,15 +8,6 @@ export 'timer_settings.dart';
 DateTime _utcMs(DateTime t) =>
     DateTime.fromMillisecondsSinceEpoch(t.millisecondsSinceEpoch, isUtc: true);
 
-/// What becomes of a session once its phase end has passed.
-enum CatchUp {
-  /// Every missed phase is replayed.
-  everyPhase,
-
-  /// Only the next phase follows, in full from now.
-  onePhase,
-}
-
 /// A running or paused sit/stand/walk session. Pure value: callers pass `now`.
 @immutable
 class TimerSession {
@@ -132,23 +123,18 @@ class TimerSession {
 
   /// The session as of [now]. Confirming sessions never leave a phase by
   /// themselves.
-  TimerSession at(DateTime now, {CatchUp catchUp = CatchUp.everyPhase}) {
+  TimerSession at(DateTime now) {
     if (settings.confirmSwitches) return this;
     final n = _utcMs(now);
     var s = this;
-    if (catchUp == CatchUp.onePhase) {
-      final overdue = !isPaused && !phaseEndsAt!.isAfter(n);
-      return overdue ? onPhaseEnd(nextStart: n) : this;
-    }
     while (!s.isPaused && !s.phaseEndsAt!.isAfter(n)) {
       s = s.onPhaseEnd();
     }
     return s;
   }
 
-  /// The next phase starts when this one ends, so catching up never drifts,
-  /// unless [nextStart] is given.
-  TimerSession onPhaseEnd({DateTime? nextStart}) {
+  /// The next phase starts when this one ends, so catching up never drifts.
+  TimerSession onPhaseEnd() {
     final end = phaseEndsAt;
     if (end == null) throw StateError('A paused session has no phase end.');
     final (next, cycles) = _nextAfter(phase, walkCycles);
@@ -156,7 +142,7 @@ class TimerSession {
       settings: settings,
       phase: next,
       walkCycles: cycles,
-      phaseEndsAt: (nextStart ?? end).add(settings.lengthOf(next)),
+      phaseEndsAt: end.add(settings.lengthOf(next)),
       pausedRemaining: null,
       lastControlAt: lastControlAt,
       controls: controls,

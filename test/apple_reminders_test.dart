@@ -3,10 +3,10 @@ import 'dart:convert';
 
 import 'package:Uptime/apple_reminders.dart';
 import 'package:Uptime/apple_timer_stores.dart';
-import 'package:Uptime/ios_notifications.dart';
 import 'package:Uptime/ios_timer_state.dart';
 import 'package:Uptime/main.dart';
 import 'package:Uptime/reminders.dart';
+import 'package:Uptime/timer/alert_schedule.dart';
 import 'package:Uptime/timer/timer_controller.dart';
 import 'package:Uptime/timer/timer_session.dart';
 import 'package:Uptime/timer/timer_store.dart';
@@ -69,7 +69,7 @@ void main() {
     failInit = false;
     prompt = null;
     launch = null;
-    // IOSReminders compares with the real time, so the fake clock starts there.
+    // The top-up timer and the plugin use the real time, so start there.
     now = DateTime.fromMillisecondsSinceEpoch(
         DateTime.now().millisecondsSinceEpoch,
         isUtc: true);
@@ -105,19 +105,15 @@ void main() {
 
   /// Opens the app the way main() does.
   Future<void> open(AppleReminders apple, [TimerStore? store]) async {
-    reminders = Reminders(apple: apple);
+    reminders = Reminders(apple: apple, clock: () => now);
     controller = TimerController(
       store: store ?? apple.store,
       reminders: reminders,
-      follower: apple,
       clock: () => now,
     );
     await controller.load();
     await reminders.init(
-      onTap: (_) => fail('Apple alerts have no taps'),
-      onAppleDelay: (amount) => snoozeRunningSession(controller, amount, null),
-      onAppleSnooze: (amount, phaseEndMs) =>
-          snoozeRunningSession(controller, amount, phaseEndMs),
+      onTap: controller.tap,
       onOpen: () {},
     );
     await settle();
@@ -126,13 +122,13 @@ void main() {
   Future<void> openMacOS() {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     MacOSFlutterLocalNotificationsPlugin.registerWith();
-    return open(MacOSSessionReminders(clock: () => now));
+    return open(AppleReminders(isIOS: false, clock: () => now));
   }
 
   Future<void> openIOS([TimerStore? store]) {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     IOSFlutterLocalNotificationsPlugin.registerWith();
-    return open(IOSSessionReminders(clock: () => now), store);
+    return open(AppleReminders(isIOS: true, clock: () => now), store);
   }
 
   Future<void> start([TimerSettings settings = const TimerSettings()]) async {
@@ -147,22 +143,30 @@ void main() {
     await settle();
   }
 
-  /// Taps Delay 5 on a notification with [payload].
-  Future<void> delay(String? payload) async {
+  Map<String, Object?> response(String? action, String payload) => {
+        'notificationId': 0,
+        'actionId': action,
+        'payload': payload,
+        'notificationResponseType': (action == null
+                ? NotificationResponseType.selectedNotification
+                : NotificationResponseType.selectedNotificationAction)
+            .index,
+      };
+
+  /// Taps [action] on a notification with [payload].
+  Future<void> press(String? action, String payload) async {
     await messenger.handlePlatformMessage(
       channel.name,
-      channel.codec.encodeMethodCall(
-          MethodCall('didReceiveNotificationResponse', {
-        'notificationId': 0,
-        'actionId': 'delay5',
-        'payload': payload,
-        'notificationResponseType':
-            NotificationResponseType.selectedNotificationAction.index,
-      })),
+      channel.codec.encodeMethodCall(MethodCall(
+          'didReceiveNotificationResponse', response(action, payload))),
       (_) {},
     );
     await settle();
   }
+
+  /// What the alerts for the session as it is now carry.
+  String payload() => '${controller.session!.control}|'
+      '${controller.session!.phaseEndsAt!.millisecondsSinceEpoch}';
 
   Future<void> showScreen(WidgetTester tester) async {
     await tester.pumpWidget(MaterialApp(
@@ -176,6 +180,14 @@ void main() {
     await tester.pump();
   }
 
+  /// Lets saves and reminder updates made by the screen finish.
+  Future<void> flush(WidgetTester tester) async {
+    for (var i = 0; i < 5; i++) {
+      await tester.pump();
+      await tester.runAsync(pumpEventQueue);
+    }
+  }
+
   Future<void> tap(WidgetTester tester, String label) async {
     // The setup list builds only what is on screen.
     if (find.text(label).evaluate().isEmpty) {
@@ -183,6 +195,7 @@ void main() {
           scrollable: find.byType(Scrollable).first);
     }
     await tester.ensureVisible(find.text(label));
+    await tester.pump();
     await tester.tap(find.text(label));
     await tester.runAsync(pumpEventQueue);
     await tester.pump();
@@ -199,6 +212,35 @@ void main() {
         expect(setup['requestAlertPermission'], isFalse);
         expect(of('requestPermissions'), hasLength(1));
         expect(await reminders.appleProblem(), isNull);
+      });
+
+      test('registers the same buttons the alerts plan', () async {
+        await openApp();
+        final categories = {
+          for (final c in of('initialize').single.arguments
+              ['notificationCategories'] as List)
+            c['identifier']: [
+              for (final a in c['actions'] as List)
+                (a['identifier'], a['title'], (a['options'] as List).isEmpty),
+            ],
+        };
+        final background = name == 'macOS';
+        for (final (id, seconds) in [
+          ('warning-min', false),
+          ('warning-sec', true),
+        ]) {
+          final plan = planAlerts(
+              TimerSession.start(TimerSettings(useSeconds: seconds), now), now);
+          for (final (category, alert) in [
+            (id, plan.once.first),
+            ('answer', plan.once.last),
+            ('answer', plan.repeating.single),
+          ]) {
+            expect(categories[category], [
+              for (final a in alert.actions) (a.action.id, a.label, background),
+            ]);
+          }
+        }
       });
 
       test('says where to enable notifications, or that setup failed',
@@ -223,23 +265,88 @@ void main() {
         expect(calls.last.arguments['id'], 999);
       });
 
-      test('a phase no longer than the warning warns at once', () async {
-        await openApp();
-        await start(const TimerSettings(sitMinutes: 5, warningTime: 5));
-        expect(titles('show'), ['Phase ending soon']);
-      });
-
-      test('keeps running past 8 hours without a stopped alert', () async {
+      test('waits, counting over, until switched', () async {
         await openApp();
         await start();
-        await pass(const Duration(hours: 9, minutes: 10));
-        final left = minute * (name == 'macOS' ? 30 : 20);
-        expect(controller.remaining, left);
-        controller.addTime(minute);
+        await pass(minute * 42);
+        expect(controller.isOver, isTrue);
+        expect(controller.over, minute * 12);
+        await press('switch', payload());
+        expect(controller.session!.phase, Phase.stand);
+        expect(controller.remaining, minute * 30);
+      });
+
+      test('Skip, Pause and Delay count once; an old alert does nothing',
+          () async {
+        await openApp();
+        await start(walks);
+        await pass(minute * 41);
+        final warning = payload();
+        await press('delay5', warning);
+        await press('delay5', warning);
+        expect(controller.remaining, minute * 9);
+        await pass(minute * 10);
+        await press('switch', warning);
+        expect(controller.session!.phase, Phase.sit);
+        final over = payload();
+        await press('skip', over);
+        expect(controller.remaining, minute * 45);
+        await press('pause', over);
+        expect(controller.session!.isPaused, isFalse);
+        await press('pause', payload());
+        expect(controller.session!.isPaused, isTrue);
+      });
+
+      test('a tap on the alert itself changes nothing', () async {
+        await openApp();
+        await start();
+        await pass(minute * 31);
+        final before = controller.session!.toJson();
+        await press(null, payload());
+        expect(controller.session!.toJson(), before);
+      });
+
+      test('a button that launched the app finds the saved session', () async {
+        await openApp();
+        await start();
+        await pass(minute * 31);
+        launch = {
+          'notificationLaunchedApp': true,
+          'notificationResponse': response('switch', payload()),
+        };
+        controller.dispose();
+        now = now.add(minute);
+        await openApp();
+        expect(controller.session!.phase, Phase.stand);
+        expect(controller.remaining, minute * 30);
+      });
+
+      test('confirming starts on after an update, then stays as chosen',
+          () async {
+        SharedPreferences.setMockInitialValues({
+          'timer_settings': jsonEncode(
+              const TimerSettings(sitMinutes: 45, confirmSwitches: false)
+                  .toJson()),
+        });
+        await openApp();
+        expect(controller.settings.confirmSwitches, isTrue);
+        expect(controller.settings.sitMinutes, 45);
+        controller.updateSettings(
+            controller.settings.copyWith(confirmSwitches: false));
         await settle();
-        expect(controller.remaining, left + minute);
-        expect([...titles('show'), ...titles('zonedSchedule')],
-            isNot(contains('Uptime has stopped')));
+        controller.dispose();
+        await openApp();
+        expect(controller.settings.confirmSwitches, isFalse);
+      });
+
+      testWidgets('offers confirming and nudges', (tester) async {
+        await tester.runAsync(openApp);
+        await showScreen(tester);
+        await tester.scrollUntilVisible(find.text('Remind me every:'), 100,
+            scrollable: find.byType(Scrollable).first);
+        expect(find.text('Confirm each switch'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+        debugDefaultTargetPlatformOverride = null;
       });
 
       testWidgets('Start works without permission and shows the message',
@@ -256,6 +363,7 @@ void main() {
                 : 'Enable notifications for Uptime in Settings for reminders.'),
             findsOneWidget);
         controller.stop();
+        await flush(tester);
         await tester.pumpWidget(const SizedBox());
         debugDefaultTargetPlatformOverride = null;
       });
@@ -279,356 +387,235 @@ void main() {
   }
 
   group('macOS', () {
-    String payload() =>
-        of('show').lastWhere((c) => c.arguments['id'] == 0).arguments['payload'];
-
-    test('one warning per phase, then a switch alert after clearing 0 and 1',
-        () async {
+    test('shows alerts itself, one at a time, with buttons', () async {
       await openMacOS();
-      await start();
       calls.clear();
-      await pass(minute * 24);
-      expect(calls, isEmpty);
-      await pass(minute);
-      await pass(minute);
-      expect(titles('show'), ['Phase ending soon']);
-      calls.clear();
-      await pass(minute * 4);
-      expect(calls.map((c) => c.method), ['cancel', 'cancel', 'show']);
-      expect(of('cancel').map((c) => c.arguments), [0, 1]);
-      expect(calls.last.arguments['body'], "It's time to Stand!");
-      await pass(minute * 25);
-      expect(titles('show'), ['Phase switched', 'Phase ending soon']);
+      // The warning is due in a moment; its timer is real.
+      controller.updateSettings(const TimerSettings(
+          sitMinutes: 6, warningTime: 5, useSeconds: true));
+      controller.start();
+      await settle();
+      expect(of('zonedSchedule'), isEmpty);
+      now = now.add(const Duration(seconds: 1));
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      final shown = of('show').single.arguments;
+      expect(calls[calls.length - 2].method, 'cancel');
+      expect(shown['title'], 'Standing soon');
+      expect(shown['platformSpecifics']['categoryIdentifier'], 'warning-sec');
+      expect(shown['payload'], payload());
     });
 
-    test('a phase no longer than the warning warns after its switch alert',
-        () async {
-      await openMacOS();
-      await start(const TimerSettings(standMinutes: 5));
-      await pass(minute * 25);
-      calls.clear();
-      await pass(minute * 5);
-      expect(titles('show'), ['Phase switched', 'Phase ending soon']);
-    });
-
-    test('no warning when warnings are off', () async {
-      await openMacOS();
-      await start(const TimerSettings(warningEnabled: false));
-      await pass(minute * 26);
-      expect(of('show'), isEmpty);
-    });
-
-    for (final wake in [59, 70]) {
-      test('asleep from minute 25 to $wake: one phase on, in full, one alert',
-          () async {
-        await openMacOS();
-        await start();
-        await pass(minute * 25);
-        calls.clear();
-        now = now.add(minute * (wake - 25));
-        // Reading it first changes nothing.
-        for (var i = 0; i < 2; i++) {
-          expect(controller.session!.phase, Phase.stand);
-          expect(controller.remaining, minute * 30);
-        }
-        await pass(Duration.zero);
-        await pass(const Duration(seconds: 1));
-        expect(controller.session!.phase, Phase.stand);
-        expect(controller.remaining, const Duration(minutes: 29, seconds: 59));
-        expect(titles('show'), ['Phase switched']);
-        expect(of('show').single.arguments['body'], "It's time to Stand!");
-      });
-    }
-
-    test('phases ended by a late tick alert once each and lose no more than that',
-        () async {
-      await openMacOS();
-      await start(const TimerSettings(warningEnabled: false));
-      final begun = now;
-      for (var i = 1; i <= 4; i++) {
-        await pass(minute * 30);
-        await pass(const Duration(milliseconds: 300));
-        expect(of('show'), hasLength(i));
-      }
-      expect(controller.session!.phaseEndsAt!.difference(begun),
-          lessThan(const Duration(minutes: 150, seconds: 2)));
-    });
-
-    test('skip, add time and stop clear alerts and show no switch', () async {
-      await openMacOS();
-      await start();
-      for (final change in [
-        controller.switchPhase,
-        () => controller.addTime(minute * 5),
-        controller.stop,
-      ]) {
-        calls.clear();
-        change();
-        await settle();
-        expect(calls.map((c) => c.method), ['cancelAll']);
-      }
-    });
-
-    test('adding time allows another warning', () async {
-      await openMacOS();
-      await start();
-      await pass(minute * 26);
-      controller.addTime(minute * 5);
-      await pass(minute * 5);
-      expect(titles('show'), ['Phase ending soon', 'Phase ending soon']);
-    });
-
-    test('pause and resume neither clear nor warn again', () async {
-      await openMacOS();
-      await start();
-      await pass(minute * 26);
-      calls.clear();
-      controller.pause();
-      await pass(minute * 60);
-      controller.resume();
-      await pass(minute);
-      expect(calls, isEmpty);
-    });
-
-    test('Delay counts once, and only for the current warning', () async {
-      await openMacOS();
-      await start();
-      await pass(minute * 26);
-      final first = payload();
-      await delay(first);
-      await delay(first);
-      expect(controller.remaining, minute * 9);
-      await pass(minute * 5);
-      final second = payload();
-      // The phase has ended, but no tick has noticed yet.
-      now = now.add(minute * 5);
-      await delay(second);
-      expect(controller.session!.phase, Phase.stand);
-      expect(controller.remaining, minute * 30);
-    });
-
-    test('Delay works while paused and after resuming', () async {
-      await openMacOS();
-      await start();
-      await pass(minute * 26);
-      controller.pause();
-      await delay(payload());
-      expect(controller.session!.isPaused, isTrue);
-      expect(controller.remaining, minute * 9);
-      controller.resume();
-      await pass(minute * 5);
-      controller.pause();
-      now = now.add(minute);
-      controller.resume();
-      await delay(payload());
-      expect(controller.remaining, minute * 9);
-    });
-
-    test('a running timer is not restored, but settings are', () async {
+    test('resumes a running timer after quitting', () async {
       await openMacOS();
       await start(walks);
       controller.dispose();
+      now = now.add(minute * 50);
       await openMacOS();
-      expect(controller.session, isNull);
-      expect(controller.settings.sitMinutes, 45);
+      expect(controller.over, minute * 5);
     });
   });
 
   group('iOS', () {
-    String warningFor(DateTime end) => 'warning-${end.millisecondsSinceEpoch}';
-
-    test('schedules the next 16 phases, matching the session', () async {
+    test('is given the warning, the end and 12 nudges', () async {
       await openIOS();
-      await start(walks);
+      await start();
+      final all = of('zonedSchedule');
+      final end = controller.session!.phaseEndsAt!;
+      expect(all, hasLength(14));
+      expect([
+        for (final c in all)
+          (timeOf(c).difference(end).inMilliseconds / 60000).round()
+      ],
+          [-5, 0, for (var i = 1; i <= 12; i++) i * 5]);
+      expect(all.map((c) => c.arguments['title']),
+          ['Standing soon', for (var i = 0; i < 13; i++) 'Time to stand']);
+      expect(all[0].arguments['body'], '5 min of sitting left.');
+      expect(all[1].arguments['body'], "You've been sitting for 30 min.");
+      expect(all[2].arguments['body'], "You're 5 min over.");
+      expect(all.last.arguments['body'],
+          "You're 60 min over. This is the last reminder until you open Uptime.");
+      expect([
+        for (final c in all)
+          c.arguments['platformSpecifics']['categoryIdentifier']
+      ], ['warning-min', for (var i = 0; i < 13; i++) 'answer']);
+      expect(all.map((c) => c.arguments['payload']).toSet(), {payload()});
+      expect(all.map((c) => c.arguments['id']).toSet(), hasLength(14));
+    });
+
+    test('is given 16 phases when they switch by themselves', () async {
+      await openIOS();
+      await start(walks.copyWith(walkMinutes: 10, confirmSwitches: false));
       final all = of('zonedSchedule');
       expect(all, hasLength(32));
       var s = controller.session!;
       for (var i = 0; i < 16; i++) {
-        expect(all[i * 2].arguments['payload'], warningFor(s.phaseEndsAt!));
         final late = timeOf(all[i * 2 + 1]).difference(s.phaseEndsAt!);
         expect(late.inMilliseconds, inInclusiveRange(0, 999));
-        expect(all[i * 2 + 1].arguments['body'],
-            "It's time to ${s.upcomingPhase.label}!");
+        expect(all[i * 2 + 1].arguments['title'],
+            'Time to ${s.upcomingPhase.name}');
         s = s.onPhaseEnd();
       }
     });
 
-    test('completed phases top the schedule up and are saved', () async {
+    test('never more than 64, whatever the settings', () async {
       await openIOS();
-      await start();
-      calls.clear();
-      await pass(minute * 30);
-      expect(of('zonedSchedule'), hasLength(2));
-      expect((await IOSTimerStore(clock: () => now).loadSession())!.toJson(),
-          controller.session!.toJson());
-      calls.clear();
-      await pass(minute * 60);
-      expect(of('zonedSchedule'), hasLength(4));
-      expect(of('cancelAll'), isEmpty);
+      for (final confirm in [true, false]) {
+        for (final frequency in [1, 10]) {
+          final s = TimerSession.start(
+              TimerSettings(
+                  sitMinutes: 120,
+                  walkEnabled: true,
+                  walkFrequency: frequency,
+                  nudgeMinutes: 1,
+                  warningTime: 1,
+                  confirmSwitches: confirm),
+              now);
+          expect(alertsAhead(planAlerts(s, now), now).length,
+              lessThanOrEqualTo(64));
+        }
+      }
     });
 
-    test('a plain tick schedules nothing', () async {
-      await openIOS();
-      await start();
-      calls.clear();
-      await pass(minute);
-      expect(calls, isEmpty);
-    });
-
-    test('returning after permission was granted schedules everything',
-        () async {
-      enabled = false;
-      await openIOS();
-      await start();
-      calls.clear();
-      enabled = true;
-      controller.appReturned();
-      await settle();
-      expect(of('zonedSchedule'), hasLength(32));
-    });
-
-    testWidgets('the screen tells the timer when the app returns',
-        (tester) async {
-      enabled = false;
-      await tester.runAsync(openIOS);
-      await tester.runAsync(start);
-      await showScreen(tester);
-      calls.clear();
-      enabled = true;
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.runAsync(pumpEventQueue);
-      expect(of('zonedSchedule'), hasLength(32));
-      controller.stop();
-      await tester.pumpWidget(const SizedBox());
-      debugDefaultTargetPlatformOverride = null;
-    });
-
-    test('returning saves the running session again', () async {
-      await openIOS();
-      await start();
-      await IOSTimerStore().saveSession(null);
-      controller.appReturned();
-      await settle();
-      expect(await IOSTimerStore().loadSession(), isNotNull);
-    });
-
-    test('pausing cancels, returning keeps it so, resuming schedules again',
+    test('every control replaces what is planned; stop and pause clear it',
         () async {
       await openIOS();
       await start();
-      calls.clear();
-      controller.pause();
-      controller.appReturned();
-      await settle();
-      expect(calls.map((c) => c.method), ['cancelAll']);
-      controller.resume();
-      await settle();
-      expect(of('zonedSchedule'), hasLength(32));
-    });
-
-    test('skip and add time rebuild the schedule; stop only clears it',
-        () async {
-      await openIOS();
-      await start();
-      for (final change in [
-        controller.switchPhase,
-        () => controller.addTime(minute * 5),
+      for (final (change, planned) in [
+        (controller.switchPhase, 14),
+        (() => controller.addTime(minute * 5), 14),
+        (controller.pause, 0),
+        (controller.resume, 14),
+        (controller.stop, 0),
       ]) {
         calls.clear();
         change();
         await settle();
         expect(calls.first.method, 'cancelAll');
-        expect(of('zonedSchedule'), hasLength(32));
+        expect(of('zonedSchedule'), hasLength(planned));
       }
+    });
+
+    test('a plain tick and a phase end plan nothing', () async {
+      await openIOS();
+      await start();
       calls.clear();
-      controller.stop();
-      await settle();
-      expect(calls.map((c) => c.method), ['cancelAll']);
-    });
-
-    test('Delay applies once, only to the phase it names, and not while paused',
-        () async {
-      await openIOS();
-      await start();
-      final first = controller.session!.phaseEndsAt!;
-      now = now.add(minute * 26);
-      await delay(warningFor(first));
-      await delay(warningFor(first));
-      expect(controller.remaining, minute * 9);
-
-      final second = controller.session!.phaseEndsAt!;
-      controller.pause();
-      await delay(warningFor(second));
-      expect(controller.remaining, minute * 9);
-      controller.resume();
-
-      // Suspended over the phase end: the old warning no longer counts, the
-      // one for the phase now running does.
-      now = now.add(minute * 10);
-      await delay(warningFor(second));
-      expect(controller.remaining, minute * 29);
-      await delay(warningFor(second.add(minute * 30)));
-      expect(controller.remaining, minute * 34);
-    });
-
-    test('a Delay that launched the app finds the restored session', () async {
-      await openIOS();
-      await start();
-      controller.dispose();
-      // The third phase ends 90 minutes after the start.
-      final third = controller.session!.phaseEndsAt!.add(minute * 60);
-      now = now.add(minute * 86);
-      launch = {
-        'notificationLaunchedApp': true,
-        'notificationResponse': {
-          'notificationId': 1004,
-          'actionId': 'delay5',
-          'payload': warningFor(third),
-          'notificationResponseType':
-              NotificationResponseType.selectedNotificationAction.index,
-        },
-      };
-      await openIOS();
-      expect(controller.session!.phase, Phase.sit);
-      expect(controller.remaining, minute * 9);
-    });
-
-    test('opening rebuilds the schedule of the previous launch', () async {
-      await openIOS();
-      await start();
-      controller.dispose();
-      calls.clear();
-      now = now.add(minute * 40);
-      await openIOS();
-      expect(controller.session!.phase, Phase.stand);
-      expect(controller.remaining, minute * 20);
-      expect(
-          calls.map((c) => c.method).takeWhile((m) => m != 'zonedSchedule'),
-          contains('cancelAll'));
-      expect(of('zonedSchedule'), hasLength(32));
-    });
-
-    test('abandoned once all 16 phases planned at the last save have passed',
-        () async {
-      await openIOS();
-      await start();
-      // Saves again, so the 16 phases now end after 17 * 30 minutes.
+      await pass(minute);
       await pass(minute * 30);
-      controller.dispose();
-      now = now.add(minute * 30 * 16 - const Duration(seconds: 1));
-      await openIOS();
-      expect(controller.session, isNotNull);
-      controller.dispose();
-      // Opening saved it again.
-      now = now.add(minute * 30 * 16);
-      await openIOS();
-      expect(controller.session, isNull);
-      expect((await SharedPreferences.getInstance()).getString('timer_session'),
-          isNull);
+      expect(calls, isEmpty);
     });
 
-    test('a paused session is never abandoned', () async {
+    test('planned again once permission is given', () async {
+      enabled = false;
+      prompt = Completer();
+      await openIOS();
+      await start();
+      calls.clear();
+      enabled = true;
+      prompt!.complete(true);
+      await settle();
+      expect(of('zonedSchedule'), hasLength(14));
+      expect(of('cancelAll'), isEmpty);
+    });
+
+    testWidgets('returning clears old alerts and plans 12 nudges from now',
+        (tester) async {
+      await tester.runAsync(openIOS);
+      await tester.runAsync(start);
+      await showScreen(tester);
+      calls.clear();
+      now = now.add(minute * 92);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await flush(tester);
+      expect(calls.first.method, 'cancelAll');
+      expect(of('show'), isEmpty);
+      final all = of('zonedSchedule');
+      expect(all, hasLength(12));
+      expect(all.first.arguments['body'], "You're 65 min over.");
+      controller.stop();
+      await flush(tester);
+      await tester.pumpWidget(const SizedBox());
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    test('opening plans again without repeating or clearing shown alerts',
+        () async {
+      await openIOS();
+      await start();
+      controller.dispose();
+      calls.clear();
+      now = now.add(minute * 33);
+      await openIOS();
+      expect(controller.over, minute * 3);
+      expect(of('cancelAllPendingNotifications'), isNotEmpty);
+      expect(of('cancelAll'), isEmpty);
+      expect(of('show'), isEmpty);
+      expect(of('zonedSchedule'), hasLength(12));
+    });
+
+    testWidgets('tops up between the last two alerts while the app stays open',
+        (tester) async {
+      await tester.runAsync(openIOS);
+      final apple = AppleReminders(isIOS: true, clock: () => now);
+      var toppedUp = 0;
+      void deliver(TimerSettings settings) => unawaited(apple.deliverAhead(
+          planAlerts(TimerSession.start(settings, now), now),
+          clearShown: false,
+          show: null,
+          received: now,
+          topUp: () => toppedUp++));
+
+      // The last nudges come 85 and 90 minutes after the start.
+      deliver(const TimerSettings());
+      await tester.pump(minute * 87);
+      expect(toppedUp, 0);
+      await tester.pump(minute);
+      expect(toppedUp, 1);
+
+      now = now.add(minute * 88);
+      deliver(const TimerSettings());
+      apple.cancelTopUp();
+      await tester.pump(minute * 100);
+      expect(toppedUp, 1);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    test('alerts carry the phase picture, or go without if it is refused',
+        () async {
+      await openIOS();
+      final asked = <Phase>[];
+      final apple = AppleReminders(
+        isIOS: true,
+        clock: () => now,
+        imageFile: (phase) {
+          asked.add(phase);
+          return phase == Phase.sit ? 'sit.png' : 'bad.png';
+        },
+      );
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final files = call.arguments?['platformSpecifics']?['attachments'];
+        if (files is List && files.single['filePath'] == 'bad.png') {
+          throw PlatformException(code: 'bad picture');
+        }
+        calls.add(call);
+        return null;
+      });
+      calls.clear();
+      final s = TimerSession.start(const TimerSettings(), now);
+      await apple.deliverAhead(planAlerts(s, now),
+          clearShown: true, show: null, received: now, topUp: () {});
+      apple.cancelTopUp();
+      // The warning shows the current phase, the others the upcoming one.
+      expect(asked, [Phase.sit, for (var i = 0; i < 13; i++) Phase.stand]);
+      final sent = of('zonedSchedule');
+      expect(sent, hasLength(14));
+      expect([
+        for (final c in sent)
+          c.arguments['platformSpecifics']['attachments'] != null
+      ], [true, for (var i = 0; i < 13; i++) false]);
+    });
+
+    test('a paused session stays, with nothing planned', () async {
       await openIOS();
       await start();
       controller.pause();
@@ -666,7 +653,8 @@ void main() {
       now = now.add(minute * 40);
       await openIOS();
       expect(controller.session!.settings.confirmSwitches, isFalse);
-      expect(controller.settings.confirmSwitches, isFalse);
+      // New timers confirm.
+      expect(controller.settings.confirmSwitches, isTrue);
       expect(controller.session!.phase, Phase.stand);
       expect(controller.remaining, minute * 20);
     });
@@ -708,7 +696,10 @@ void main() {
       expect(s.phase, Phase.stand);
       expect(s.phaseEndsAt, now.add(minute * 10));
       expect(s.upcomingPhase, Phase.walk);
-      for (final settings in [s.settings, controller.settings]) {
+      for (final (settings, confirms) in [
+        (s.settings, false),
+        (controller.settings, true),
+      ]) {
         expect(settings.toJson(), {
           'sitMinutes': 45,
           'standMinutes': 15,
@@ -720,7 +711,7 @@ void main() {
           'warningEnabled': true,
           'warningTime': 4,
           'keepScreenOn': true,
-          'confirmSwitches': false,
+          'confirmSwitches': confirms,
           'nudgeMinutes': 5,
         });
       }
@@ -776,7 +767,7 @@ void main() {
         await openIOS();
         expect(controller.session, isNull);
         expect(controller.settings.toJson(),
-            const TimerSettings(confirmSwitches: false).toJson());
+            const TimerSettings().toJson());
         final prefs = await SharedPreferences.getInstance();
         expect(prefs.get('ios_running_timer'), isNull);
       }
@@ -790,30 +781,5 @@ void main() {
         if (bad != 3) controller.dispose();
       }
     });
-  });
-
-  test('planPhases and TimerSession agree on order and end times', () {
-    controller = TimerController(
-        store: MemoryTimerStore(), reminders: Reminders(), clock: () => now);
-    for (var frequency = 1; frequency <= 3; frequency++) {
-      final settings = walks.copyWith(walkFrequency: frequency);
-      var s = TimerSession.start(settings, now);
-      final planned = planPhases(
-        phase: 'Sit',
-        start: now,
-        durationSeconds: 45 * 60,
-        walkCycles: 0,
-        walkEnabled: true,
-        walkFrequency: frequency,
-        secondsFor: (p) => 60 * {'Sit': 45, 'Stand': 15, 'Walk': 5}[p]!,
-      );
-      expect(planned.map((p) => p.phase), contains('Walk'));
-      for (final p in planned) {
-        expect(p.phase, s.phase.label);
-        expect(p.next, s.upcomingPhase.label);
-        expect(p.end, s.phaseEndsAt);
-        s = s.onPhaseEnd();
-      }
-    }
   });
 }

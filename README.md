@@ -45,7 +45,7 @@ Uptime fixes that. Set how long you want to sit and stand (and, if you like, tak
 - ⏱️ **Sit / Stand cycles.** Set your own durations for each phase.
 - 🚶 **Optional walk phase.** Add a walk break every *N* cycles.
 - 🔔 **Reliable reminders.** Notifications when a phase is about to end and when it's over. On Android they are scheduled with exact alarms so they fire on time.
-- ✋ **Confirm and nudges.** By default the timer waits in the phase, counting over, until you say you've switched, and reminds you every few minutes (5 by default) until you do. Turn off *Confirm each switch* in the setup screen to switch automatically instead. Not on macOS or iOS, which always switch automatically.
+- ✋ **Confirm and nudges.** By default the timer waits in the phase, counting over, until you say you've switched, and reminds you every few minutes (5 by default) until you do. Turn off *Confirm each switch* in the setup screen to switch automatically instead.
 - 😴 **Answer from the notification.** Switch, Skip or Pause when a phase is over, or Delay the phase by 5 or 10 minutes from the warning. On Android this works without opening the app.
 - 🏠 **Home screen widget (Android).** See the time left and Start, Switch, Skip, Pause or Resume from the home screen, without opening the app.
 - 📥 **System tray (Windows, Linux).** Turn on *Close to system tray* in Settings and Uptime keeps running, and reminding you, after you close the window.
@@ -60,21 +60,21 @@ Uptime fixes that. Set how long you want to sit and stand (and, if you like, tak
 | --- | --- | --- | --- | --- | --- |
 | Sit / stand / walk timer | Yes | Yes | Yes | Yes | Yes |
 | Warning and switch reminders | Yes | Yes | Yes | Yes | Yes |
-| Confirm each switch | Yes | Yes | Yes | No | No |
-| Nudges until you answer | Yes | Yes | Yes | No | No |
-| Switch / Skip / Pause buttons on the alert | Yes | Yes | Yes | No | No |
+| Confirm each switch | Yes | Yes | Yes | Yes | Yes |
+| Nudges until you answer | Yes | Yes | Yes | Yes | Up to 12 |
+| Switch / Skip / Pause buttons on the alert | Yes | Yes | Yes | Yes | Yes, opens the app |
 | Delay 5 / Delay 10 buttons on the warning | Yes | Yes | Yes | Yes | Yes, opens the app |
 | Reminders with the app closed | Yes | No | No | No | Limited |
-| Timer resumes after closing the app | Yes | Yes | Yes | No | Limited |
+| Timer resumes after closing the app | Yes | Yes | Yes | Yes | Yes |
 | System tray | n/a | Yes | Yes | No | n/a |
 | Home screen widget | Yes | n/a | n/a | n/a | No |
 
 - **Windows and Linux** deliver reminders from the running app. Closing the window quits it, unless *Close to system tray* is on (it is off by default). Closed, nothing arrives, but reopening shows the timer at the right point.
 - **Android** answers the alert's buttons in the background, without opening the app.
-- **iOS** hands the system about 16 phases of reminders ahead of time and tops them up when the app is open. If they have all passed by the time you open the app, the timer is dropped. The Delay buttons open the app.
-- **macOS** reminders come from the running app. It doesn't resume after quitting, and after sleep it moves on only one phase.
+- **iOS** runs none of the app's code when a reminder comes, so reminders are handed to the system ahead of time: the current phase with up to 12 nudges, or the next 16 phases if *Confirm each switch* is off. Opening the app, or answering, sets more. The buttons open the app, and old nudges stay in Notification Center until then.
+- **macOS** delivers reminders from the running app. After quitting nothing arrives, but reopening shows the timer at the right point.
 - **Untested** means it may work, but hasn't been tried on a device yet.
-- **Buttons in the app:** Switch now, Pause, Add time and Stop work on every platform. Skip, and Switch as an answer to a finished phase, only appear when confirming is on, so not on macOS or iOS.
+- **Buttons in the app:** Switch now, Pause, Add time and Stop work on every platform. Skip, and Switch as an answer to a finished phase, only appear when confirming is on.
 
 ## Screenshots
 
@@ -153,8 +153,8 @@ lib/home_widget.dart    # Adding the Android home screen widget from Settings
 lib/guide.dart          # First-launch guide and the help screen
 lib/rating.dart         # Rating on Google Play, only in the Play build
 android/.../kotlin/     # Android alarms, alerts and widget (follow the saved plans, no timer rules)
-lib/apple_*.dart        # Connects the timer to macOS and iOS reminders
-lib/macos_*.dart lib/ios_*.dart  # macOS and iOS reminders and saved timer
+lib/apple_*.dart        # macOS and iOS reminders and saved timer
+lib/ios_timer_state.dart  # Reads a timer saved by v0.1.0-alpha.7
 lib/instance_lock.dart  # Lets only the first desktop copy save
 test/                   # Timer, reminder and screen tests
 assets/                 # Logo and splash artwork
@@ -182,8 +182,8 @@ Contributions are welcome, whether a bug report, a feature idea, or a pull reque
 - [ ] Google Play release
 - [x] Remember timer settings between launches
 - [x] Resume a running timer after the app is closed (see [what works where](#what-works-where))
-- [x] Confirm each switch, with nudges (Android, Windows, Linux)
-- [ ] iOS and macOS, including confirming and nudges
+- [x] Confirm each switch, with nudges
+- [ ] iOS and macOS
 - [x] Automated builds via GitHub Actions
 
 ## Privacy
