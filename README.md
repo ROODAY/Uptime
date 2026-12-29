@@ -59,13 +59,13 @@ Uptime fixes that. Set how long you want to sit and stand (and, if you like, tak
 | | Android | Windows | Linux | macOS | iOS |
 | --- | --- | --- | --- | --- | --- |
 | Sit / stand / walk timer | Yes | Yes | Yes | Yes | Yes |
-| Warning and switch reminders | Yes | Yes | Yes | Yes | Yes |
-| Confirm each switch | Yes | Yes | Yes | Yes | Yes |
-| Nudges until you answer | Yes | Yes | Yes | Yes | Up to 12 |
-| Switch / Skip / Pause buttons on the alert | Yes | Yes | Yes | Yes | Yes, opens the app |
-| Delay 5 / Delay 10 buttons on the warning | Yes | Yes | Yes | Yes | Yes, opens the app |
+| Warning and switch reminders | Yes | Yes | Yes | Untested | Yes |
+| Confirm each switch | Yes | Yes | Yes | Untested | Yes |
+| Nudges until you answer | Yes | Yes | Yes | Untested | Up to 12 |
+| Switch / Skip / Pause buttons on the alert | Yes | Yes | Yes | Untested | Yes, opens the app |
+| Delay 5 / Delay 10 buttons on the warning | Yes | Yes | Yes | Untested | Yes, opens the app |
 | Reminders with the app closed | Yes | No | No | No | Limited |
-| Timer resumes after closing the app | Yes | Yes | Yes | Yes | Yes |
+| Timer resumes after closing the app | Yes | Yes | Yes | Untested | Yes |
 | System tray | n/a | Yes | Yes | No | n/a |
 | Home screen widget | Yes | n/a | n/a | n/a | No |
 
