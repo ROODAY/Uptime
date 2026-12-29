@@ -83,7 +83,8 @@ class TimerController extends ChangeNotifier {
     await Future.wait(_sinkCalls.toList());
   }
 
-  Future<void> load() async {
+  /// With [clearShown], alerts already on screen go.
+  Future<void> load({bool clearShown = false}) async {
     TimerSettings settings;
     try {
       settings = await _store.loadSettings();
@@ -111,7 +112,7 @@ class TimerController extends ChangeNotifier {
       // Nothing stored: stop any planned alerts. Those on screen stay.
       _followAlerts(AlertSchedule.empty, clearShown: false);
     } else {
-      rescheduleReminders();
+      rescheduleReminders(clearShown: clearShown);
     }
     _syncTicker();
     notifyListeners();

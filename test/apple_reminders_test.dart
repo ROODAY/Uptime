@@ -111,7 +111,7 @@ void main() {
       reminders: reminders,
       clock: () => now,
     );
-    await controller.load();
+    await controller.load(clearShown: reminders.plansAhead);
     await reminders.init(
       onTap: controller.tap,
       onOpen: () {},
@@ -490,7 +490,8 @@ void main() {
         calls.clear();
         change();
         await settle();
-        expect(calls.first.method, 'cancelAll');
+        expect(calls.firstWhere((c) => !c.method.contains('Requests')).method,
+          'cancelAll');
         expect(of('zonedSchedule'), hasLength(planned));
       }
     });
@@ -527,7 +528,8 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await flush(tester);
-      expect(calls.first.method, 'cancelAll');
+      expect(calls.firstWhere((c) => !c.method.contains('Requests')).method,
+          'cancelAll');
       expect(of('show'), isEmpty);
       final all = of('zonedSchedule');
       expect(all, hasLength(12));
@@ -538,7 +540,7 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    test('opening plans again without repeating or clearing shown alerts',
+    test('opening clears old alerts and plans again without repeating them',
         () async {
       await openIOS();
       await start();
@@ -547,10 +549,180 @@ void main() {
       now = now.add(minute * 33);
       await openIOS();
       expect(controller.over, minute * 3);
-      expect(of('cancelAllPendingNotifications'), isNotEmpty);
-      expect(of('cancelAll'), isEmpty);
+      expect(of('cancelAll'), hasLength(1));
       expect(of('show'), isEmpty);
       expect(of('zonedSchedule'), hasLength(12));
+    });
+
+    // iOS shows an alert on the next whole second, so one due earlier in this
+    // second is still waiting when the plan is replaced.
+    group('an alert due earlier in this second', () {
+      const ms = Duration(milliseconds: 1);
+      const usual = TimerSettings();
+      final cases = {
+        'the end': (usual, minute * 30, 'Time to stand'),
+        'the warning': (usual, minute * 25, 'Standing soon'),
+        'a nudge': (usual, minute * 40, 'Time to stand'),
+        'an automatic switch': (
+          const TimerSettings(confirmSwitches: false),
+          minute * 60,
+          'Time to sit'
+        ),
+      };
+
+      // What iOS holds, has on screen, and has shown so far.
+      final waiting = <int, Map>{};
+      final onScreen = <int, Map>{};
+      final shown = <String>[];
+
+      void display(Map alert) {
+        onScreen[alert['id']] = alert;
+        shown.add(alert['title']);
+      }
+
+      /// iOS shows what is due by [time].
+      void passTo(DateTime time) {
+        now = time;
+        for (final id in waiting.keys.toList()..sort()) {
+          if (id * 1000 <= now.millisecondsSinceEpoch) {
+            display(waiting.remove(id)!);
+          }
+        }
+      }
+
+      setUp(() {
+        waiting.clear();
+        onScreen.clear();
+        shown.clear();
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          final args = call.arguments;
+          switch (call.method) {
+            case 'zonedSchedule':
+              waiting[args['id']] = args;
+            case 'show':
+              waiting.remove(args['id']);
+              display(args);
+            case 'cancel':
+              waiting.remove(args);
+              onScreen.remove(args);
+            case 'cancelAll':
+              waiting.clear();
+              onScreen.clear();
+            case 'cancelAllPendingNotifications':
+              waiting.clear();
+            case 'checkPermissions':
+              return {'isEnabled': true};
+            case 'pendingNotificationRequests' || 'getActiveNotifications':
+              final from = call.method == 'getActiveNotifications'
+                  ? onScreen
+                  : waiting;
+              return [
+                for (final a in from.values)
+                  {
+                    for (final key in ['id', 'title', 'body', 'payload'])
+                      key: a[key]
+                  }
+              ];
+          }
+          return null;
+        });
+      });
+
+      /// Starts so that every alert is due 400 ms into a second.
+      Future<DateTime> begin(TimerSettings settings) async {
+        await openIOS();
+        now = DateTime.fromMillisecondsSinceEpoch(
+            now.millisecondsSinceEpoch ~/ 1000 * 1000 + 1400,
+            isUtc: true);
+        await start(settings);
+        return now;
+      }
+
+      Future<void> comeBack() async {
+        controller.refresh();
+        controller.rescheduleReminders(clearShown: true);
+        await settle();
+      }
+
+      for (final MapEntry(key: what, value: (settings, after, title))
+          in cases.entries) {
+        test('is shown once when opening and returning: $what', () async {
+          final due = (await begin(settings)).add(after);
+          passTo(due.add(ms * 100));
+          final before = shown.length;
+          controller.dispose();
+          await openIOS();
+          expect(onScreen, isEmpty);
+          passTo(due.add(ms * 200));
+          await comeBack();
+          expect(shown.skip(before), isEmpty);
+          passTo(due.add(ms * 600));
+          expect(shown.skip(before), [title]);
+          final planned = waiting.keys.toSet();
+          passTo(due.add(ms * 700));
+          await comeBack();
+          expect(shown.skip(before), [title]);
+          expect(onScreen, isEmpty);
+          expect(waiting.keys.toSet(), containsAll(planned));
+        });
+
+        test('is shown once if iOS does so while the app opens: $what',
+            () async {
+          final due = (await begin(settings)).add(after);
+          passTo(due.add(ms * 100));
+          final before = shown.length;
+          controller.dispose();
+          reminders = Reminders(
+              apple: AppleReminders(isIOS: true, clock: () => now),
+              clock: () => now);
+          controller = TimerController(
+              store: reminders.apple!.store,
+              reminders: reminders,
+              clock: () => now);
+          await controller.load(clearShown: true);
+          passTo(due.add(ms * 700));
+          await reminders.init(onTap: controller.tap, onOpen: () {});
+          await settle();
+          expect(shown.skip(before), [title]);
+        });
+      }
+
+      test('goes when a control has answered it', () async {
+        final due = (await begin(usual)).add(minute * 40);
+        passTo(due.add(ms * 100));
+        final before = shown.length;
+        controller.switchPhase();
+        await settle();
+        await comeBack();
+        passTo(due.add(ms * 700));
+        expect(shown.skip(before), isEmpty);
+        expect(onScreen, isEmpty);
+      });
+
+      test('goes when the timer stops or pauses', () async {
+        for (final end in [() => controller.pause(), () => controller.stop()]) {
+          final due = (await begin(usual)).add(minute * 40);
+          passTo(due.add(ms * 100));
+          end();
+          await settle();
+          expect(waiting, isEmpty);
+          expect(onScreen, isEmpty);
+          controller.dispose();
+        }
+        await openIOS();
+      });
+
+      test('is not made up when iOS never had it', () async {
+        // The 12 nudges end after 90 minutes. Another would be due at 120.
+        final began = await begin(usual);
+        passTo(began.add(minute * 120 + ms * 100));
+        final before = shown.length;
+        controller.dispose();
+        await openIOS();
+        passTo(began.add(minute * 120 + ms * 700));
+        expect(shown.skip(before), isEmpty);
+      });
     });
 
     testWidgets('tops up between the last two alerts while the app stays open',
