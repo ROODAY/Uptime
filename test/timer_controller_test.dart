@@ -68,17 +68,6 @@ class SlowStore extends MemoryTimerStore {
   }
 }
 
-class FakeFollower implements SessionFollower {
-  final sessions = <TimerSession?>[];
-
-  @override
-  CatchUp get catchUp => CatchUp.everyPhase;
-
-  @override
-  void follow(TimerSession? session, SessionEvent event) =>
-      sessions.add(session);
-}
-
 class FailingStore extends MemoryTimerStore {
   @override
   Future<void> saveSession(TimerSession? session) async {
@@ -231,47 +220,6 @@ void main() {
     expect(blocked.calls.last.schedule, isEmptySchedule);
     blocked.gate.complete();
     await c2.idle;
-  });
-
-  test('snooze applies once', () async {
-    await c.load();
-    c.start();
-    now = m(26);
-    final end = m(30).millisecondsSinceEpoch;
-    c.snooze(phaseEndMs: end, by: const Duration(minutes: 5));
-    c.snooze(phaseEndMs: end, by: const Duration(minutes: 5));
-    expect(c.remaining, const Duration(minutes: 9));
-    await expectInSync();
-  });
-
-  test('stale snooze changes nothing', () async {
-    c.snooze(phaseEndMs: m(30).millisecondsSinceEpoch,
-        by: const Duration(minutes: 5));
-    await c.idle;
-    expect(c.session, isNull);
-    expect(sink.calls, isEmpty);
-
-    await c.load();
-    c.updateSettings(auto);
-    c.start();
-    await c.idle;
-    final calls = sink.calls.length;
-    now = m(31); // sit ended, stand now
-    c.snooze(
-        phaseEndMs: m(30).millisecondsSinceEpoch,
-        by: const Duration(minutes: 5));
-    expect(c.session!.phaseEndsAt, m(60));
-    now = m(32);
-    c.pause();
-    await c.idle;
-    final paused = sink.calls.length;
-    c.snooze(
-        phaseEndMs: m(60).millisecondsSinceEpoch,
-        by: const Duration(minutes: 5));
-    await c.idle;
-    expect(c.remaining, const Duration(minutes: 28));
-    expect(sink.calls.length, paused);
-    expect(calls, lessThan(paused));
   });
 
   test('control after a missed boundary applies to the new phase', () async {
@@ -796,56 +744,6 @@ void main() {
       c.tap(tapFor(AlertAction.skip, now));
       await c.idle;
       expect(app.commits.last.show!.title, 'Time to walk');
-    });
-  });
-
-  group('with a follower', () {
-    late FakeFollower follower;
-
-    TimerController following(TimerStore s) {
-      follower = FakeFollower();
-      final c2 = TimerController(
-          store: s, reminders: sink, follower: follower, clock: () => now);
-      addTearDown(c2.dispose);
-      return c2;
-    }
-
-    test('a session started with confirming settings switches by itself',
-        () async {
-      await store.saveSettings(const TimerSettings());
-      final c2 = following(store);
-      await c2.load();
-      expect(c2.settings.confirmSwitches, isFalse);
-      c2.updateSettings(const TimerSettings(confirmSwitches: true));
-      c2.start();
-      now = m(30);
-      c2.refresh();
-      await c2.idle;
-      expect((c2.session!.phase, c2.remaining),
-          (Phase.stand, const Duration(minutes: 30)));
-      expect((await store.loadSettings()).confirmSwitches, isFalse);
-      expect((await store.loadSession())!.settings.confirmSwitches, isFalse);
-      expect(
-          follower.sessions
-              .whereType<TimerSession>()
-              .any((s) => s.settings.confirmSwitches),
-          isFalse);
-      expect(sink.calls, isEmpty);
-    });
-
-    test('starting before loading does not confirm either', () {
-      final c2 = following(store)..start();
-      expect(c2.session!.settings.confirmSwitches, isFalse);
-    });
-
-    test('a saved confirming session is loaded automatic', () async {
-      await store.saveSession(TimerSession.start(const TimerSettings(), t0));
-      now = m(40);
-      final c2 = following(store);
-      await c2.load();
-      expect((c2.session!.phase, c2.remaining),
-          (Phase.stand, const Duration(minutes: 20)));
-      expect(follower.sessions.first!.settings.confirmSwitches, isFalse);
     });
   });
 

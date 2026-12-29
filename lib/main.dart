@@ -21,21 +21,6 @@ import 'timer/timer_store.dart';
 
 const String _themeModeKey = 'theme_mode';
 
-/// Applies a snooze from a macOS or iOS notification button to the running
-/// session, in that session's own unit. Does nothing without a session. A null
-/// [phaseEndMs] means the current phase, whichever that is.
-void snoozeRunningSession(
-    TimerController controller, int amount, int? phaseEndMs) {
-  final session = controller.session;
-  if (session == null) return;
-  final by = session.settings.units(amount);
-  if (phaseEndMs == null) {
-    controller.addTime(by);
-  } else {
-    controller.snooze(phaseEndMs: phaseEndMs, by: by);
-  }
-}
-
 /// Brings the window back from the tray. Safe to call any number of times.
 void _openWindow() {
   DesktopTray.instance.showWindow().catchError((Object e) {
@@ -61,7 +46,6 @@ Future<void> main() async {
   final controller = TimerController(
     store: store,
     reminders: reminders,
-    follower: reminders.apple,
   );
   try {
     await controller.load();
@@ -93,10 +77,6 @@ void _initReminders(TimerController controller, Reminders reminders) {
     reminders
         .init(
           onTap: controller.tap,
-          onAppleDelay: (amount) =>
-              snoozeRunningSession(controller, amount, null),
-          onAppleSnooze: (amount, phaseEndMs) =>
-              snoozeRunningSession(controller, amount, phaseEndMs),
           onOpen: _openWindow,
         )
         .catchError((Object e) {
@@ -243,7 +223,10 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
     if (state == AppLifecycleState.resumed) {
-      controller.appReturned();
+      controller.refresh();
+      if (widget.reminders.plansAhead) {
+        controller.rescheduleReminders(clearShown: true);
+      }
       if (Platform.isAndroid) repairAndroidReminders();
       _maybeAskForRating();
     }
@@ -816,19 +799,16 @@ class _UptimeScreenState extends State<UptimeScreen> with WidgetsBindingObserver
         if (s.warningEnabled)
           slider('Warn before phase ends:', s.warningTime, 1, 30, 29,
               (v) => update(s.copyWith(warningTime: v))),
-        // macOS and iOS never wait for a confirmed switch.
-        if (widget.reminders.apple == null) ...[
-          SwitchListTile(
-            title: const Text('Confirm each switch'),
-            subtitle:
-                const Text("The timer waits until you say you've switched."),
-            value: s.confirmSwitches,
-            onChanged: (v) => update(s.copyWith(confirmSwitches: v)),
-          ),
-          if (s.confirmSwitches)
-            slider('Remind me every:', s.nudgeMinutes, 1, 30, 29,
-                (v) => update(s.copyWith(nudgeMinutes: v))),
-        ],
+        SwitchListTile(
+          title: const Text('Confirm each switch'),
+          subtitle:
+              const Text("The timer waits until you say you've switched."),
+          value: s.confirmSwitches,
+          onChanged: (v) => update(s.copyWith(confirmSwitches: v)),
+        ),
+        if (s.confirmSwitches)
+          slider('Remind me every:', s.nudgeMinutes, 1, 30, 29,
+              (v) => update(s.copyWith(nudgeMinutes: v))),
         const SizedBox(height: 16),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,

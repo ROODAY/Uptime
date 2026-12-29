@@ -325,7 +325,7 @@ void main() {
 
     test('automatic catches up over 30 days', () {
       final s = TimerSession.start(c.copyWith(confirmSwitches: false), t0)
-          .at(t0.add(const Duration(days: 30)), catchUp: CatchUp.everyPhase);
+          .at(t0.add(const Duration(days: 30)));
       expect(s.phaseEndsAt!.isAfter(t0.add(const Duration(days: 30))), isTrue);
     });
 

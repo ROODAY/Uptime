@@ -1,4 +1,3 @@
-import 'package:Uptime/apple_reminders.dart';
 import 'package:Uptime/main.dart';
 import 'package:Uptime/reminders.dart';
 import 'package:Uptime/timer/alert_schedule.dart';
@@ -449,44 +448,5 @@ void main() {
     await tap(tester, 'Confirm each switch');
     expect(find.text('Remind me every:'), findsOneWidget);
     await close(tester);
-  });
-
-  testWidgets('Apple reminders hide both new settings', (tester) async {
-    controller = TimerController(
-        store: store, reminders: FakeSink(), clock: () => now);
-    await tester.runAsync(controller.load);
-    await tester.pumpWidget(MaterialApp(
-      home: UptimeScreen(
-        controller: controller,
-        reminders: Reminders(apple: MacOSSessionReminders()),
-        themeMode: ThemeMode.system,
-        onThemeModeChanged: (_) {},
-      ),
-    ));
-    await tester.pump();
-    expect(find.text('Confirm each switch'), findsNothing);
-    expect(find.text('Remind me every:'), findsNothing);
-    await close(tester);
-  });
-
-  test('a snooze uses the running session\'s own unit', () async {
-    await store.saveSession(TimerSession.start(
-        const TimerSettings(useSeconds: true), now));
-    controller = TimerController(
-        store: store, reminders: FakeSink(), clock: () => now);
-    await controller.load();
-    final end = controller.session!.phaseEndsAt!.millisecondsSinceEpoch;
-    snoozeRunningSession(controller, 5, end);
-    expect(controller.remaining, const Duration(seconds: 30 * 1 + 5));
-    controller.dispose();
-  });
-
-  test('a snooze without a session does nothing', () async {
-    controller = TimerController(
-        store: store, reminders: FakeSink(), clock: () => now);
-    await controller.load();
-    snoozeRunningSession(controller, 5, 123);
-    expect(controller.session, isNull);
-    controller.dispose();
   });
 }

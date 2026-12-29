@@ -42,9 +42,9 @@ class LatestOnly {
 typedef ReminderDelivery = Future<void> Function(
     AlertSchedule schedule, bool clearShown, Alert? show);
 
-/// Delivers alerts by in-app timers on Windows and Linux. On macOS and iOS
-/// [apple] does it instead, and on Android the timer store. [follow] then does
-/// nothing.
+/// Delivers alerts by in-app timers on Windows, Linux and macOS. iOS is given
+/// them ahead of time. On Android the timer store delivers them and [follow]
+/// does nothing.
 class Reminders implements ReminderSink {
   Reminders({
     DateTime Function() clock = DateTime.now,
@@ -60,6 +60,10 @@ class Reminders implements ReminderSink {
 
   /// Null except on macOS and iOS.
   final AppleReminders? apple;
+
+  /// Alerts are given to the system ahead of time and can run out, so they have
+  /// to be planned again whenever the app comes back to the front.
+  bool get plansAhead => apple?.isIOS ?? false;
   final DateTime Function() _clock;
   final Future<void> Function()? _initPlatformOverride;
   final ReminderDelivery? _deliverOverride;
@@ -71,6 +75,7 @@ class Reminders implements ReminderSink {
 
   final LatestOnly _queue = LatestOnly();
   final Completer<void> _initDone = Completer<void>();
+  AlertSchedule? _lastFollowed;
   AlertSchedule _schedule = AlertSchedule.empty;
   // Alerts due up to here have been shown, or were missed for good.
   late DateTime _handled = _clock();
@@ -90,15 +95,14 @@ class Reminders implements ReminderSink {
   bool get isReady => _ready;
 
   bool get _isAndroid => !kIsWeb && Platform.isAndroid;
-  bool get _isDesktop => !kIsWeb && (Platform.isWindows || Platform.isLinux);
+  bool get _isDesktop => apple != null
+      ? !apple!.isIOS
+      : !kIsWeb && (Platform.isWindows || Platform.isLinux);
 
   /// Never throws. On failure [isReady] stays false and every call to
-  /// [follow] completes without doing anything. [onAppleDelay] is for the
-  /// current phase, even paused.
+  /// [follow] completes without doing anything.
   Future<void> init({
     required void Function(AlertTap tap) onTap,
-    required void Function(int amount) onAppleDelay,
-    required void Function(int amount, int phaseEndMs) onAppleSnooze,
     required void Function() onOpen,
   }) async {
     if (_initStarted) return _initDone.future;
@@ -111,9 +115,10 @@ class Reminders implements ReminderSink {
         await override();
         _ready = true;
       } else if (apple != null) {
-        await apple!.init(
-            onDelay: onAppleDelay, onSnooze: onAppleSnooze, onOpen: onOpen);
+        await apple!.setUp(_onResponse);
         _ready = true;
+        // Not awaited: the prompt can stay open indefinitely.
+        unawaited(_askApple());
       } else if (_isAndroid) {
         _ready = true;
       } else if (_isDesktop) {
@@ -127,6 +132,15 @@ class Reminders implements ReminderSink {
       _ready = false;
     } finally {
       _initDone.complete();
+    }
+  }
+
+  /// Without permission iOS refuses alerts, so they are given again after.
+  Future<void> _askApple() async {
+    final allowed = await apple!.requestPermission();
+    final last = _lastFollowed;
+    if (allowed && plansAhead && last != null) {
+      await follow(last, clearShown: false);
     }
   }
 
@@ -159,8 +173,9 @@ class Reminders implements ReminderSink {
 
   void _onResponse(NotificationResponse response) {
     // Buttons report their id in actionId (Windows: in payload as well).
-    final tap =
-        AlertTap.decode(response.actionId ?? response.payload, _clock());
+    final tap = apple != null
+        ? apple!.tapOf(response)
+        : AlertTap.decode(response.actionId ?? response.payload, _clock());
     if (tap != null) {
       _onTap(tap);
     } else {
@@ -173,6 +188,8 @@ class Reminders implements ReminderSink {
   Future<void> follow(AlertSchedule schedule,
       {bool clearShown = true, Alert? show}) {
     final received = _clock();
+    _lastFollowed = schedule;
+    apple?.cancelTopUp();
     if (clearShown) {
       _clearPending = true;
       _showPending = null;
@@ -191,6 +208,14 @@ class Reminders implements ReminderSink {
           await override(schedule, clear, showNow);
         } else if (_isDesktop) {
           await _deliverDesktop(schedule, clear, showNow, received);
+        } else if (plansAhead) {
+          await apple!.deliverAhead(
+            schedule,
+            clearShown: clear,
+            show: showNow,
+            received: received,
+            topUp: () => follow(schedule, clearShown: false),
+          );
         }
       } catch (e) {
         // The clear may not have happened; leave it for the next job.
@@ -246,7 +271,7 @@ class Reminders implements ReminderSink {
       // The last alert no longer applies. Windows can't cancel one by id
       // without package identity, so clear all.
       try {
-        if (Platform.isWindows) {
+        if (apple == null && Platform.isWindows) {
           await _plugin.cancelAll();
         } else {
           await _plugin.cancel(_alertId);
@@ -255,8 +280,13 @@ class Reminders implements ReminderSink {
         _log('cancel the last reminder', e);
       }
       if (generation != _generation) return;
-      await _plugin.show(_alertId, alert.title, alert.body(_clock()),
-          _desktopDetails(alert));
+      final body = alert.body(_clock());
+      if (apple != null) {
+        await apple!.show(_alertId, alert, body,
+            isCurrent: () => generation == _generation);
+      } else {
+        await _plugin.show(_alertId, alert.title, body, _desktopDetails(alert));
+      }
     } catch (e) {
       _log('show "${alert.title}"', e);
     }

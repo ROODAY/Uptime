@@ -133,7 +133,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('no guide or help text promises confirming on macOS or iOS',
+  testWidgets('guide and help explain confirming on macOS and iOS too',
       (tester) async {
     for (final platform in [TargetPlatform.iOS, TargetPlatform.macOS]) {
       final theme = ThemeData(platform: platform);
@@ -141,11 +141,11 @@ void main() {
           MaterialApp(theme: theme, home: GuideScreen(onDone: () {})));
       await tester.tap(find.text('Next'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Skip or Pause'), findsNothing);
+      expect(find.textContaining('Skip or Pause'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
       await tester
           .pumpWidget(MaterialApp(theme: theme, home: const HelpScreen()));
-      expect(find.textContaining('Confirm'), findsNothing);
+      expect(find.textContaining('Confirm'), findsWidgets);
       await tester.pumpWidget(const SizedBox());
     }
   });

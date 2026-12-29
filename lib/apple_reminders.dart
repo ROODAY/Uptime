@@ -3,272 +3,283 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 import 'apple_timer_stores.dart';
-import 'ios_notifications.dart';
-import 'macos_notifications.dart';
-import 'timer/timer_controller.dart';
-import 'timer/timer_session.dart';
+import 'phase_image.dart';
+import 'timer/alert_schedule.dart';
+import 'timer/alert_tap.dart';
+import 'timer/timer_settings.dart';
 import 'timer/timer_store.dart';
 
-/// Connects the timer to the macOS or iOS notifications. These follow the
-/// session as it changes instead of taking a plan of alerts.
-abstract class AppleReminders implements SessionFollower {
-  AppleReminders(this._clock);
+/// How far ahead iOS is given alerts. It keeps at most 64 for an app, and none
+/// can replace another while the app is closed, so nudges would pile up.
+const int maxNudgesAhead = 12;
+const int maxSwitchesAhead = 16;
+
+/// The alerts of [schedule] after [now] that iOS is given ahead of time.
+List<Alert> alertsAhead(AlertSchedule schedule, DateTime now) {
+  final alerts = <Alert>[];
+  var nudges = 0;
+  var switches = 0;
+  for (final alert in schedule.after(now)) {
+    alerts.add(alert);
+    if (alert.kind == AlertKind.nudge && ++nudges == maxNudgesAhead) break;
+    if (alert.kind == AlertKind.phaseSwitch && ++switches == maxSwitchesAhead) {
+      break;
+    }
+  }
+  return alerts;
+}
+
+/// What is special about reminders on macOS and iOS. macOS shows them from the
+/// running app. iOS suspends the app in the background and runs none of its
+/// code when an alert comes, so it is given the next ones ahead of time.
+class AppleReminders {
+  AppleReminders({
+    required this.isIOS,
+    DateTime Function() clock = DateTime.now,
+    @visibleForTesting String? Function(Phase phase)? imageFile,
+  })  : _clock = clock,
+        _imageFile = imageFile ?? phaseImageFile;
 
   /// Null on other platforms.
   static AppleReminders? forPlatform() {
-    if (kIsWeb) return null;
-    if (Platform.isMacOS) return MacOSSessionReminders();
-    if (Platform.isIOS) return IOSSessionReminders();
-    return null;
+    if (kIsWeb || !(Platform.isMacOS || Platform.isIOS)) return null;
+    return AppleReminders(isIOS: Platform.isIOS);
   }
 
+  final bool isIOS;
   final DateTime Function() _clock;
+  final String? Function(Phase phase) _imageFile;
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
-  TimerSession? _session;
-  bool _ready = false;
-  void Function(int amount) _onDelay = (_) {};
-  void Function(int amount, int phaseEndMs) _onSnooze = (_, __) {};
-  void Function() _onOpen = () {};
+  Timer? _topUp;
 
-  TimerStore get store;
+  late final TimerStore store =
+      isIOS ? IOSTimerStore(clock: _clock) : AppleTimerStore(clock: _clock);
 
   /// Where to turn notifications on.
-  String get permissionMessage;
+  String get permissionMessage => isIOS
+      ? 'Enable notifications for Uptime in Settings for reminders.'
+      : 'Enable Uptime in System Settings → Notifications for reminders.';
 
-  Future<bool> hasPermission();
+  IOSFlutterLocalNotificationsPlugin? get _iOS =>
+      _plugin.resolvePlatformSpecificImplementation<
+          IOSFlutterLocalNotificationsPlugin>();
 
-  /// Throws if the plugin can't be set up. Never waits for the prompt. macOS
-  /// uses [onDelay], for the current phase, even paused; iOS uses [onSnooze].
-  Future<void> init({
-    required void Function(int amount) onDelay,
-    required void Function(int amount, int phaseEndMs) onSnooze,
-    required void Function() onOpen,
-  }) {
-    _onDelay = onDelay;
-    _onSnooze = onSnooze;
-    _onOpen = onOpen;
-    return _setUp();
+  MacOSFlutterLocalNotificationsPlugin? get _macOS =>
+      _plugin.resolvePlatformSpecificImplementation<
+          MacOSFlutterLocalNotificationsPlugin>();
+
+  Future<bool> hasPermission() async {
+    final options = isIOS
+        ? await _iOS?.checkPermissions()
+        : await _macOS?.checkPermissions();
+    return options?.isEnabled == true;
   }
 
-  Future<void> _setUp();
-
-  /// Reports a tap on a Delay button, if it still counts.
-  void _delay(NotificationResponse response, int amount);
-
-  Future<void> showTest(int id, String title, String body) => _plugin.show(
-        id,
-        title,
-        body,
-        const NotificationDetails(
-          macOS: DarwinNotificationDetails(),
-          iOS: DarwinNotificationDetails(),
-        ),
-      );
-
-  void _onResponse(NotificationResponse response) {
-    switch (response.actionId) {
-      case 'delay5':
-        _delay(response, 5);
-      case 'delay10':
-        _delay(response, 10);
-      default:
-        _onOpen();
+  /// Whether it was allowed. The answer may never come.
+  Future<bool> requestPermission() async {
+    try {
+      final allowed = isIOS
+          ? await _iOS?.requestPermissions(alert: true, badge: true, sound: true)
+          : await _macOS?.requestPermissions(
+              alert: true, badge: true, sound: true);
+      return allowed == true;
+    } catch (e) {
+      _log('request notification permission', e);
+      return false;
     }
   }
 
-  void _cancelAll() {
-    _plugin.cancelAll().catchError((Object error) {
-      debugPrint('[ERROR] Failed to clear reminders: $error');
-    });
-  }
-}
-
-class MacOSSessionReminders extends AppleReminders {
-  MacOSSessionReminders({DateTime Function() clock = DateTime.now})
-      : super(clock);
-
-  late final MacOSReminders _macOS = MacOSReminders(_plugin);
-
-  @override
-  final TimerStore store = MacOSTimerStore();
-
-  /// The Mac may have slept: nobody was there for the phases missed.
-  @override
-  CatchUp get catchUp => CatchUp.onePhase;
-
-  @override
-  String get permissionMessage =>
-      'Enable Uptime in System Settings → Notifications for reminders.';
-
-  @override
-  Future<bool> hasPermission() => _macOS.hasPermission();
-
-  @override
-  Future<void> _setUp() async {
-    // Returns false even on success, as it isn't asked to prompt.
-    await _plugin.initialize(
-      macOSSettings,
-      onDidReceiveNotificationResponse: _onResponse,
+  /// Throws if the plugin can't be set up. Also passes on the response that
+  /// opened the app.
+  Future<void> setUp(void Function(NotificationResponse) onResponse) async {
+    // Permission is requested separately so setup never waits on the prompt.
+    final settings = DarwinInitializationSettings(
+      requestAlertPermission: false,
+      requestBadgePermission: false,
+      requestSoundPermission: false,
+      notificationCategories: _categories,
     );
-    _ready = true;
-    // macOS can leave the prompt pending indefinitely.
-    unawaited(_macOS.requestPermission());
-  }
-
-  @override
-  Future<void> showTest(int id, String title, String body) async {
-    // Otherwise macOS can silently update the previous test in history.
-    await _plugin.cancel(id);
-    await super.showTest(id, title, body);
-  }
-
-  @override
-  void follow(TimerSession? session, SessionEvent event) {
-    _session = session;
-    if (!_ready) return;
-    switch (event) {
-      case SessionEvent.changed:
-        _macOS.reset();
-        _cancelAll();
-      case SessionEvent.phaseEnded:
-        // The warning check waits, so a warning can't come before the switch.
-        unawaited(
-            _macOS.switchPhase(session!.phase.label).then((_) => _checkWarning()));
-        return;
-      case SessionEvent.paused:
-      case SessionEvent.resumed:
-      case SessionEvent.tick:
-      case SessionEvent.returned:
-        break;
-    }
-    _checkWarning();
-  }
-
-  void _checkWarning() {
-    final s = _session;
-    if (s == null || s.isPaused || !s.settings.warningEnabled) return;
-    unawaited(_macOS.checkWarning(
-      phase: s.phase.label,
-      remaining: _wholeSeconds(s.remaining(_clock())),
-      warningTime: s.settings.warningTime,
-      useSeconds: s.settings.useSeconds,
-    ));
-  }
-
-  @override
-  void _delay(NotificationResponse response, int amount) {
-    final s = _session;
-    // At zero the phase has ended, though no tick has noticed yet.
-    if (s == null || s.remaining(_clock()) == Duration.zero) return;
-    if (_macOS.isCurrentWarning(response)) _onDelay(amount);
-  }
-}
-
-class IOSSessionReminders extends AppleReminders {
-  IOSSessionReminders({DateTime Function() clock = DateTime.now})
-      : store = IOSTimerStore(clock: clock),
-        super(clock);
-
-  late final IOSReminders _iOS = IOSReminders(_plugin);
-
-  @override
-  final TimerStore store;
-
-  /// iOS has already shown the alerts of the phases missed.
-  @override
-  CatchUp get catchUp => CatchUp.everyPhase;
-
-  @override
-  String get permissionMessage =>
-      'Enable notifications for Uptime in Settings for reminders.';
-
-  @override
-  Future<bool> hasPermission() => _iOS.hasPermission();
-
-  @override
-  Future<void> _setUp() async {
     // Returns false even on success, as it isn't asked to prompt.
     await _plugin.initialize(
-      iOSSettings,
-      onDidReceiveNotificationResponse: _onResponse,
+      InitializationSettings(iOS: settings, macOS: settings),
+      onDidReceiveNotificationResponse: onResponse,
     );
     final launch = await _plugin.getNotificationAppLaunchDetails();
-    // Rebuild the schedule left by the previous launch.
-    await _plugin.cancelAll();
-    _ready = true;
     final response = launch?.notificationResponse;
     if (launch?.didNotificationLaunchApp == true && response != null) {
-      _onResponse(response);
+      onResponse(response);
     }
-    _sync();
-    unawaited(_iOS.requestPermission());
   }
 
-  @override
-  void follow(TimerSession? session, SessionEvent event) {
-    final previous = _session;
-    _session = session;
-    if (!_ready) return;
-    switch (event) {
-      case SessionEvent.tick:
-        return;
-      case SessionEvent.changed:
-      case SessionEvent.paused:
-        _iOS.reset();
-        _cancelAll();
-      case SessionEvent.phaseEnded:
-        for (var s = previous!;
-            s.phaseEndsAt!.isBefore(session!.phaseEndsAt!);
-            s = s.onPhaseEnd()) {
-          _iOS.phaseCompleted();
-        }
-      case SessionEvent.resumed:
-      case SessionEvent.returned:
-        break;
-    }
-    _sync();
+  // Buttons can't be chosen per alert, so every set is registered up front.
+  static const _answer = 'answer';
+  static const _warningMinutes = 'warning-min';
+  static const _warningSeconds = 'warning-sec';
+
+  List<DarwinNotificationCategory> get _categories => [
+        for (final (id, buttons) in [
+          (
+            _answer,
+            [
+              (AlertAction.switchPhase, 'Switch'),
+              (AlertAction.skip, 'Skip'),
+              (AlertAction.pause, 'Pause'),
+            ],
+          ),
+          for (final (id, unit) in [
+            (_warningMinutes, 'min'),
+            (_warningSeconds, 'sec'),
+          ])
+            (
+              id,
+              [
+                (AlertAction.delay5, 'Delay 5 $unit'),
+                (AlertAction.delay10, 'Delay 10 $unit'),
+              ],
+            ),
+        ])
+          DarwinNotificationCategory(id, actions: [
+            for (final (action, label) in buttons)
+              DarwinNotificationAction.plain(
+                action.id,
+                label,
+                options: {
+                  // Without this, iOS runs the action in a background isolate
+                  // that can't reach the timer.
+                  if (isIOS) DarwinNotificationActionOption.foreground,
+                },
+              ),
+          ]),
+      ];
+
+  static String? _categoryOf(Alert alert) => switch (alert.kind) {
+        AlertKind.warning => alert.unit == const Duration(seconds: 1)
+            ? _warningSeconds
+            : _warningMinutes,
+        AlertKind.phaseOver || AlertKind.nudge => _answer,
+        AlertKind.phaseSwitch => null,
+      };
+
+  static String _payloadOf(Alert alert) =>
+      '${alert.control}|${alert.phaseEnd.millisecondsSinceEpoch}';
+
+  /// Null unless a button was tapped.
+  AlertTap? tapOf(NotificationResponse response) => response.actionId == null
+      ? null
+      : AlertTap.decode('${response.actionId}|${response.payload}', _clock());
+
+  Future<void> _withDetails(
+    Alert alert,
+    bool Function() isCurrent,
+    Future<void> Function(NotificationDetails details) send,
+  ) =>
+      sendWithImage(
+        _imageFile(alert.icon),
+        (attachments) {
+          final details = DarwinNotificationDetails(
+            categoryIdentifier: _categoryOf(alert),
+            attachments: attachments,
+          );
+          return send(NotificationDetails(iOS: details, macOS: details));
+        },
+        isCurrent: isCurrent,
+      );
+
+  Future<void> show(int id, Alert alert, String body,
+          {required bool Function() isCurrent}) =>
+      _withDetails(
+        alert,
+        isCurrent,
+        (details) => _plugin.show(id, alert.title, body, details,
+            payload: _payloadOf(alert)),
+      );
+
+  Future<void> showTest(int id, String title, String body) async {
+    // Otherwise macOS can silently update the previous test in history.
+    if (!isIOS) await _plugin.cancel(id);
+    const details = DarwinNotificationDetails();
+    await _plugin.show(id, title, body,
+        const NotificationDetails(iOS: details, macOS: details));
   }
 
-  /// Schedules whatever is missing. Does nothing without a running session.
-  void _sync() {
-    final s = _session;
-    final end = s?.phaseEndsAt;
-    if (s == null || end == null) return;
-    final settings = s.settings;
-    final remaining = _wholeSeconds(s.remaining(_clock()));
-    unawaited(_iOS.sync(
-      planPhases(
-        phase: s.phase.label,
-        // When the phase really started doesn't matter, only that it has.
-        start: end.subtract(Duration(seconds: remaining)),
-        durationSeconds: remaining,
-        walkCycles: s.walkCycles,
-        walkEnabled: settings.walkEnabled,
-        walkFrequency: settings.walkFrequency,
-        secondsFor: (label) => settings
-            .lengthOf(Phase.values.firstWhere((p) => p.label == label))
-            .inSeconds,
-      ),
-      warningSeconds: settings.warningEnabled
-          ? settings.units(settings.warningTime).inSeconds
-          : null,
-      useSeconds: settings.useSeconds,
-    ));
+  /// Gives iOS the alerts of [schedule] after [received] in place of those it
+  /// has. While the app is open, [topUp] is called before they run out.
+  Future<void> deliverAhead(
+    AlertSchedule schedule, {
+    required bool clearShown,
+    required Alert? show,
+    required DateTime received,
+    required void Function() topUp,
+  }) async {
+    cancelTopUp();
+    final now = _clock();
+    final alerts = alertsAhead(schedule, received);
+    final goesOn = schedule.period > Duration.zero && alerts.length > 1;
+    if (goesOn) {
+      // Between two alerts, so none is cancelled just as it comes.
+      final last = alerts.last.at;
+      final before = alerts[alerts.length - 2].at;
+      final at = before.add(last.difference(before) ~/ 2);
+      _topUp = Timer(at.difference(now), topUp);
+    }
+    // Sent together: iOS can suspend the app at any point between awaits.
+    await Future.wait([
+      clearShown
+          ? _plugin.cancelAll()
+          : _plugin.cancelAllPendingNotifications(),
+      if (show != null) _send(show, show.body(now), now),
+      for (final alert in alerts)
+        _send(
+          alert,
+          goesOn && alert == alerts.last && alert.kind == AlertKind.nudge
+              ? '${alert.body(alert.at)} '
+                  'This is the last reminder until you open Uptime.'
+              : alert.body(alert.at),
+          now,
+        ),
+    ]);
   }
 
-  @override
-  void _delay(NotificationResponse response, int amount) {
-    // The app may have been suspended: catch up before checking the phase.
-    // Null while paused.
-    final end = _session?.at(_clock(), catchUp: catchUp).phaseEndsAt;
-    if (end != null && isWarningFor(response, end)) {
-      _onSnooze(amount, end.millisecondsSinceEpoch);
+  void cancelTopUp() {
+    _topUp?.cancel();
+    _topUp = null;
+  }
+
+  Future<void> _send(Alert alert, String body, DateTime now) async {
+    // iOS triggers have whole-second precision, so round up. The same alert
+    // always has the same id, so giving it again replaces it.
+    final seconds = (alert.at.millisecondsSinceEpoch / 1000).ceil();
+    final id = seconds % 0x7fffffff;
+    try {
+      // iOS drops a trigger that passes before it has processed the request.
+      if (alert.at.difference(now) < const Duration(seconds: 2)) {
+        return await show(id, alert, body, isCurrent: () => true);
+      }
+      await _withDetails(
+        alert,
+        () => true,
+        (details) => _plugin.zonedSchedule(
+          id,
+          alert.title,
+          body,
+          tz.TZDateTime.fromMillisecondsSinceEpoch(tz.UTC, seconds * 1000),
+          details,
+          payload: _payloadOf(alert),
+          androidScheduleMode: AndroidScheduleMode.exact, // Unused on iOS
+        ),
+      );
+    } catch (e) {
+      // Usually missing permission; they are given again once it is allowed.
+      _log('schedule a reminder', e);
     }
+  }
+
+  void _log(String what, Object e) {
+    // ignore: avoid_print
+    print('[ERROR] Failed to $what: $e');
   }
 }
-
-/// Rounds up, like the countdown on screen.
-int _wholeSeconds(Duration d) => (d.inMilliseconds + 999) ~/ 1000;

@@ -143,6 +143,18 @@ class AlertSchedule {
     return null;
   }
 
+  /// The alerts after [now] in order, without end if any repeat.
+  Iterable<Alert> after(DateTime now) sync* {
+    var handled = now;
+    while (true) {
+      final next = nextAfter(handled);
+      if (next == null) return;
+      final alert = due(next, handled: handled);
+      if (alert != null) yield alert;
+      handled = next;
+    }
+  }
+
   /// The first alert time after [now], or null if there is none.
   DateTime? nextAfter(DateTime now) {
     final n = _utc(now);

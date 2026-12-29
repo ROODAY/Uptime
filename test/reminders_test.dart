@@ -31,8 +31,6 @@ class Delivery {
 
 Future<void> start(Reminders r) => r.init(
       onTap: (_) {},
-      onAppleDelay: (_) {},
-      onAppleSnooze: (_, __) {},
       onOpen: () {},
     );
 
@@ -267,8 +265,6 @@ void main() {
       r = Reminders(plugin: plugin, clock: () => clock());
       await r.init(
         onTap: taps.add,
-        onAppleDelay: (_) => fail('not on Apple'),
-        onAppleSnooze: (_, __) => fail('not on Apple'),
         onOpen: () => opened++,
       );
       expect(r.isReady, isTrue);

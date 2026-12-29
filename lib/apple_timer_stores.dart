@@ -1,22 +1,37 @@
-import 'ios_notifications.dart' show plannedPhaseCount;
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'ios_timer_state.dart';
 import 'timer/timer_session.dart';
 import 'timer/timer_store.dart';
 
-/// Remembers settings only: quitting on macOS ends the timer.
-class MacOSTimerStore extends PrefsTimerStore {
-  @override
-  Future<TimerSession?> loadSession() async => null;
+/// Up to v0.1.0-alpha.14, macOS and iOS always saved confirming as off, without
+/// offering it. That was nobody's choice, so it starts on.
+class AppleTimerStore extends PrefsTimerStore {
+  AppleTimerStore({super.clock});
+
+  static const _confirmOfferedKey = 'confirm_offered';
 
   @override
-  Future<void> saveSession(TimerSession? session) async {}
+  Future<TimerSettings> loadSettings() async {
+    final settings = await super.loadSettings();
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.get(_confirmOfferedKey) == true
+        ? settings
+        : settings.copyWith(confirmSwitches: true);
+  }
+
+  @override
+  Future<void> saveSettings(TimerSettings settings) async {
+    await super.saveSettings(settings);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_confirmOfferedKey, true);
+  }
 }
 
-/// Also takes over a timer saved by v0.1.0-alpha.7, and drops an abandoned one.
-class IOSTimerStore extends PrefsTimerStore {
-  IOSTimerStore({DateTime Function() clock = DateTime.now}) : _clock = clock;
+/// Also takes over a timer saved by v0.1.0-alpha.7.
+class IOSTimerStore extends AppleTimerStore {
+  IOSTimerStore({super.clock});
 
-  final DateTime Function() _clock;
   late final Future<void> _imported = _import();
 
   // What was imported but not saved yet.
@@ -29,19 +44,10 @@ class IOSTimerStore extends PrefsTimerStore {
     return _unsavedSettings ?? await super.loadSettings();
   }
 
-  /// Null once every phase scheduled at the last save has passed.
   @override
   Future<TimerSession?> loadSession() async {
     await _imported;
-    final session = _unsavedSession ?? await super.loadSession();
-    if (session == null || session.isPaused) return session;
-    var last = session;
-    for (var i = 1; i < plannedPhaseCount; i++) {
-      last = last.onPhaseEnd();
-    }
-    if (_clock().isBefore(last.phaseEndsAt!)) return session;
-    await saveSession(null);
-    return null;
+    return _unsavedSession ?? await super.loadSession();
   }
 
   /// alpha.8 had no 8-hour limit here, and phases still end by themselves.
@@ -78,7 +84,8 @@ class IOSTimerStore extends PrefsTimerStore {
       return _clearOld();
     }
     // As when saved: developer options are not kept in settings.
-    _unsavedSettings = session.settings.copyWith(useSeconds: false);
+    _unsavedSettings = session.settings
+        .copyWith(useSeconds: false, confirmSwitches: true);
     _unsavedSession = session;
     try {
       await saveSession(session);
