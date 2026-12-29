@@ -226,11 +226,20 @@ class AppleReminders {
       final at = before.add(last.difference(before) ~/ 2);
       _topUp = Timer(at.difference(now), topUp);
     }
+    final keep = await _aboutToShow(alerts);
+    final shown = keep != null && clearShown
+        ? await _plugin.getActiveNotifications()
+        : const <ActiveNotification>[];
     // Sent together: iOS can suspend the app at any point between awaits.
     await Future.wait([
-      clearShown
-          ? _plugin.cancelAll()
-          : _plugin.cancelAllPendingNotifications(),
+      if (keep != null) ...[
+        // Those pending are all in [alerts], which replace them.
+        for (final old in shown)
+          if (old.id != null && old.id != keep) _plugin.cancel(old.id!),
+      ] else if (clearShown)
+        _plugin.cancelAll()
+      else
+        _plugin.cancelAllPendingNotifications(),
       if (show != null) _send(show, show.body(now), now),
       for (final alert in alerts)
         _send(
@@ -244,16 +253,39 @@ class AppleReminders {
     ]);
   }
 
+  /// The id of an alert that is due but that iOS has yet to show, as it does so
+  /// on the next whole second. It is not among [alerts], the ones after it, and
+  /// is left for iOS to show. Null once a control has made it out of date.
+  Future<int?> _aboutToShow(List<Alert> alerts) async {
+    if (alerts.isEmpty) return null;
+    try {
+      final ids = {for (final alert in alerts) _idOf(alert)};
+      for (final old in await _plugin.pendingNotificationRequests()) {
+        if (!ids.contains(old.id) &&
+            old.payload?.split('|').first == alerts.first.control) {
+          return old.id;
+        }
+      }
+    } catch (e) {
+      debugPrint('[ERROR] Failed to read the planned reminders: $e');
+    }
+    return null;
+  }
+
   void cancelTopUp() {
     _topUp?.cancel();
     _topUp = null;
   }
 
+  /// iOS triggers have whole-second precision, so round up.
+  static int _secondOf(Alert alert) =>
+      (alert.at.millisecondsSinceEpoch / 1000).ceil();
+
+  /// The same alert always has the same id, so giving it again replaces it.
+  static int _idOf(Alert alert) => _secondOf(alert) % 0x7fffffff;
+
   Future<void> _send(Alert alert, String body, DateTime now) async {
-    // iOS triggers have whole-second precision, so round up. The same alert
-    // always has the same id, so giving it again replaces it.
-    final seconds = (alert.at.millisecondsSinceEpoch / 1000).ceil();
-    final id = seconds % 0x7fffffff;
+    final id = _idOf(alert);
     try {
       // iOS drops a trigger that passes before it has processed the request.
       if (alert.at.difference(now) < const Duration(seconds: 2)) {
@@ -266,7 +298,8 @@ class AppleReminders {
           id,
           alert.title,
           body,
-          tz.TZDateTime.fromMillisecondsSinceEpoch(tz.UTC, seconds * 1000),
+          tz.TZDateTime.fromMillisecondsSinceEpoch(
+              tz.UTC, _secondOf(alert) * 1000),
           details,
           payload: _payloadOf(alert),
           androidScheduleMode: AndroidScheduleMode.exact, // Unused on iOS
