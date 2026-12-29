@@ -40,6 +40,7 @@ name: Release
 #   PLAY_TRACK           internal | alpha (closed testing) | beta (open testing) | production. Default: internal
 #   PLAY_RELEASE_STATUS  draft | completed. Default: draft. Play only accepts draft releases
 #                        until the app has been published once; switch to completed after that.
+#   PLAY_ON_HOLD         true: tags skip Google Play. Manual runs can still upload to it.
 
 on:
   push:
@@ -435,7 +436,7 @@ jobs:
   google-play:
     name: Upload to Google Play
     needs: [version, android]
-    if: github.ref_type == 'tag' || inputs.upload_to_play
+    if: inputs.upload_to_play || (github.ref_type == 'tag' && vars.PLAY_ON_HOLD != 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
