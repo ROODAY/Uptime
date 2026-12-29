@@ -48,7 +48,8 @@ Future<void> main() async {
     reminders: reminders,
   );
   try {
-    await controller.load();
+    // As when the app comes back to the front.
+    await controller.load(clearShown: reminders.plansAhead);
   } catch (e) {
     print('[ERROR] Failed to load the timer: $e');
   }

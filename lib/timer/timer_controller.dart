@@ -59,6 +59,9 @@ class TimerController extends ChangeNotifier {
   StoredSession _stored = (session: null, revision: 0);
   final List<({DateTime at, _Change change})> _unsaved = [];
 
+  /// The alerts last passed on.
+  AlertSchedule _alerts = AlertSchedule.empty;
+
   Timer? _ticker;
   Future<void> _saveQueue = Future.value();
   final Set<Future<void>> _sinkCalls = {};
@@ -83,7 +86,8 @@ class TimerController extends ChangeNotifier {
     await Future.wait(_sinkCalls.toList());
   }
 
-  Future<void> load() async {
+  /// With [clearShown], alerts already on screen go; see [rescheduleReminders].
+  Future<void> load({bool clearShown = false}) async {
     TimerSettings settings;
     try {
       settings = await _store.loadSettings();
@@ -111,20 +115,29 @@ class TimerController extends ChangeNotifier {
       // Nothing stored: stop any planned alerts. Those on screen stay.
       _followAlerts(AlertSchedule.empty, clearShown: false);
     } else {
-      rescheduleReminders();
+      // What was planned when it was saved.
+      _alerts = _plan(stored, stored!.lastControlAt);
+      rescheduleReminders(clearShown: clearShown);
     }
     _syncTicker();
     notifyListeners();
   }
 
   /// Plans the alerts again without saving or counting as a control. Alerts
-  /// already on screen stay, unless [clearShown]. A shared store keeps its own
-  /// alerts going.
+  /// already on screen stay, unless [clearShown]. That is for iOS, which shows
+  /// an alert on the next whole second: one that was due earlier in this second
+  /// is still waiting there and would be lost, so it is shown at once. A shared
+  /// store keeps its own alerts going.
   void rescheduleReminders({bool clearShown = false}) {
     final now = _clock();
     final s = _session?.at(now);
     if (s == null) return;
-    _followAlerts(planAlerts(s, now), clearShown: clearShown, plannedAt: now);
+    final second = DateTime.fromMillisecondsSinceEpoch(
+        now.millisecondsSinceEpoch ~/ 1000 * 1000);
+    _followAlerts(planAlerts(s, now),
+        clearShown: clearShown,
+        show: clearShown ? _alerts.due(now, handled: second) : null,
+        plannedAt: now);
   }
 
   void updateSettings(TimerSettings settings) {
@@ -288,6 +301,7 @@ class TimerController extends ChangeNotifier {
       DateTime? plannedAt,
       Future<void>? after}) {
     if (_shared != null) return;
+    _alerts = schedule;
     final handled = plannedAt ?? _clock();
     final call = (after ?? _saveQueue).then((_) => _guard(
         'update reminders',

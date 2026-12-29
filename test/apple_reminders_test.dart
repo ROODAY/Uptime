@@ -111,7 +111,7 @@ void main() {
       reminders: reminders,
       clock: () => now,
     );
-    await controller.load();
+    await controller.load(clearShown: reminders.plansAhead);
     await reminders.init(
       onTap: controller.tap,
       onOpen: () {},
@@ -538,7 +538,7 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    test('opening plans again without repeating or clearing shown alerts',
+    test('opening clears old alerts and plans again without repeating them',
         () async {
       await openIOS();
       await start();
@@ -547,10 +547,76 @@ void main() {
       now = now.add(minute * 33);
       await openIOS();
       expect(controller.over, minute * 3);
-      expect(of('cancelAllPendingNotifications'), isNotEmpty);
-      expect(of('cancelAll'), isEmpty);
+      expect(of('cancelAll'), hasLength(1));
       expect(of('show'), isEmpty);
       expect(of('zonedSchedule'), hasLength(12));
+    });
+
+    // iOS shows an alert on the next whole second, so one due earlier in this
+    // second is still waiting when the plan is replaced.
+    group('an alert due earlier in this second is shown, not lost,', () {
+      const ms = Duration(milliseconds: 1);
+      final due = {
+        'the end': (const TimerSettings(), minute * 30, 'Time to stand'),
+        'the warning': (const TimerSettings(), minute * 25, 'Standing soon'),
+        'a nudge': (const TimerSettings(), minute * 40, 'Time to stand'),
+        'an automatic switch': (
+          const TimerSettings(confirmSwitches: false),
+          minute * 60,
+          'Time to sit'
+        ),
+      };
+
+      /// Starts so that every alert is due 400 ms into a second.
+      Future<DateTime> begin(TimerSettings settings) async {
+        await openIOS();
+        now = DateTime.fromMillisecondsSinceEpoch(
+            now.millisecondsSinceEpoch ~/ 1000 * 1000 + 1400,
+            isUtc: true);
+        await start(settings);
+        return now;
+      }
+
+      for (final MapEntry(key: what, value: (settings, after, title))
+          in due.entries) {
+        test('when opening: $what', () async {
+          final began = await begin(settings);
+          for (final (late, shown) in [
+            (ms * 100, [title]),
+            (ms * 599, [title]),
+            (ms * 600, <String>[]), // iOS has shown it.
+          ]) {
+            controller.dispose();
+            calls.clear();
+            now = began.add(after + late);
+            await openIOS();
+            expect(titles('show'), shown, reason: '$late late');
+          }
+        });
+
+        test('when returning: $what', () async {
+          final began = await begin(settings);
+          calls.clear();
+          now = began.add(after + ms * 100);
+          controller.refresh();
+          controller.rescheduleReminders(clearShown: true);
+          await settle();
+          expect(titles('show'), [title]);
+          expect(of('zonedSchedule').map((c) => c.arguments['id']),
+              isNot(contains(of('show').single.arguments['id'])));
+        });
+      }
+
+      test('but not one that was never planned', () async {
+        // The warning would be due right at the start.
+        final began = await begin(const TimerSettings(
+            sitMinutes: 5, warningTime: 5));
+        calls.clear();
+        now = began.add(ms * 100);
+        controller.rescheduleReminders(clearShown: true);
+        await settle();
+        expect(of('show'), isEmpty);
+      });
     });
 
     testWidgets('tops up between the last two alerts while the app stays open',
